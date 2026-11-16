@@ -7,49 +7,51 @@ abstract class NewReportSound {
   /// Plays the alert from the start. Never throws: a browser that blocks
   /// audio until the page has been clicked just means no sound.
   Future<void> play();
-
-  Future<void> dispose();
 }
 
 /// Bundled asset (see pubspec.yaml), relative to `assets/`.
 const String kNewReportSoundAsset = 'sounds/new_report.mp3';
 
 class AudioPlayersNewReportSound implements NewReportSound {
-  AudioPlayer? _player;
+  /// Reports that arrive together share one sound.
+  static const _minGap = Duration(seconds: 1);
 
-  AudioPlayer get _ensurePlayer {
-    return _player ??= AudioPlayer()
-      ..setReleaseMode(ReleaseMode.stop)
-      ..setPlayerMode(PlayerMode.lowLatency);
-  }
+  DateTime? _lastPlayed;
 
   @override
   Future<void> play() async {
+    final now = DateTime.now();
+    final last = _lastPlayed;
+
+    if (last != null && now.difference(last) < _minGap) return;
+
+    _lastPlayed = now;
+
+    // A fresh player per alert: nothing is left over from an earlier clip,
+    // and it frees itself when the clip ends.
+    final player = AudioPlayer();
+
     try {
-      final player = _ensurePlayer;
+      debugPrint('[NEW REPORT SOUND] playing $kNewReportSoundAsset');
 
-      // Two reports in quick succession restart the clip instead of
-      // stacking, and a clip that already finished plays again.
-      await player.stop();
+      await player.setReleaseMode(ReleaseMode.release);
+      player.onPlayerComplete.first
+          .then((_) => player.dispose())
+          .catchError((_) {});
+
       await player.play(AssetSource(kNewReportSoundAsset), volume: 1.0);
-    } catch (e) {
+    } catch (e, stackTrace) {
+      // Most likely the browser blocking audio before any click, or the
+      // asset missing from the build (needs a full restart after pubspec
+      // changes, not a hot reload).
       debugPrint('[NEW REPORT SOUND] Could not play the alert: $e');
+      debugPrint('$stackTrace');
+
+      await player.dispose();
     }
-  }
-
-  @override
-  Future<void> dispose() async {
-    final player = _player;
-    _player = null;
-
-    await player?.dispose();
   }
 }
 
-final newReportSoundProvider = Provider<NewReportSound>((ref) {
-  final sound = AudioPlayersNewReportSound();
-
-  ref.onDispose(sound.dispose);
-
-  return sound;
-});
+final newReportSoundProvider = Provider<NewReportSound>(
+  (ref) => AudioPlayersNewReportSound(),
+);

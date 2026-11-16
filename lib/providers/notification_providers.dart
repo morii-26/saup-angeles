@@ -7,6 +7,8 @@ import '/repositories/firestore_notification_repository.dart';
 import '/repositories/notification_history_repository.dart';
 import '/repositories/notification_repository.dart';
 import '/providers/auth_provider.dart';
+import '/services/audio/new_report_sound.dart';
+import '/utils/report_origin.dart';
 
 final notificationRepositoryProvider = Provider<NotificationRepository>((ref) {
   return FirestoreNotificationRepository();
@@ -140,6 +142,18 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
     state = state.copyWith(
       activeOverlays: [...state.activeOverlays, alert],
     );
+
+    // Sound only for a brand-new report: this point is reached once per
+    // notification (the persisted log drops replays), and never for the
+    // dispatched / on scene / resolved updates. SMS reports are ingested by
+    // the dispatcher themselves, so they stay silent.
+    if (alert.type == NotificationEventType.newReport &&
+        !isSmsReportOrigin(
+          source: event.report.source,
+          type: event.report.reportType,
+        )) {
+      ref.read(newReportSoundProvider).play();
+    }
   }
 
   /// Removes a banner from the floating overlay stack. Called by the banner
