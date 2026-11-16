@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/enum/emergency_type.dart';
+import '/enum/report_status.dart';
+import '/models/active_assignment.dart';
 import '/models/dispatch_note.dart';
 import '/models/report_model.dart';
 import '/providers/auth_provider.dart';
@@ -14,7 +16,9 @@ import '/utils/app_colors.dart';
 import '/providers/available_responders_page_provider.dart';
 import '/providers/responder_assignment_provider.dart';
 import '/state/responder_assignment_state.dart';
+import '/viewmodels/reports_viewmodel.dart';
 import '/viewmodels/responder_assignment_viewmodel.dart';
+import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
 import '/widgets/dispatch/team_leader_badge.dart';
 import '/widgets/reports/responder_pagination_bar.dart';
@@ -60,6 +64,9 @@ class _ResponderSelectorDialogState
           EmergencyType.police) {
         _vm.watchAvailablePartners();
       }
+
+      // Responders already on another incident, who can be moved here.
+      _vm.watchReassignable();
     });
   }
 
@@ -98,6 +105,161 @@ class _ResponderSelectorDialogState
       // The reason is in state.errorMessage and shown inline below; the
       // dialog stays open so the dispatcher can pick someone else.
     }
+  }
+
+  /// Moves a responder who is already on another report to this one, after
+  /// the dispatcher confirms. Nothing is un-dispatched by hand: the
+  /// transaction releases the old report and assigns this one together.
+  Future<void> _reassign(ActiveAssignment assignment, String fromLabel) async {
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final toLabel = widget.report.referenceNumber;
+    final name = assignment.responderName.isEmpty
+        ? 'The responder'
+        : assignment.responderName;
+
+    final confirmed = await showAppDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reassign this responder?'),
+        content: Text(
+          'Move $name from $fromLabel to $toLabel?\n\n'
+          '$fromLabel goes back to Pending with no responder'
+          '${assignment.status == ReportStatus.dispatched ? ' (they are already en route)' : ''}. '
+          '${assignment.partnerId.isNotEmpty ? 'Their partner officer' : ''}'
+          '${assignment.partnerId.isNotEmpty && assignment.crewCount > 0 ? ' and ' : ''}'
+          '${assignment.crewCount > 0 ? 'their vehicle crew' : ''}'
+          '${assignment.partnerId.isNotEmpty || assignment.crewCount > 0 ? ' move with them.' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Reassign'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final outcome = await _vm.reassignToReport(
+        assignment: assignment,
+        toReportId: widget.report.reportID,
+      );
+
+      navigator.pop();
+      messenger.showSnackBar(
+        SnackBar(
+          duration: Duration(seconds: outcome.skipped.isEmpty ? 5 : 8),
+          content: Text(
+            '$name was reassigned from $fromLabel to $toLabel. '
+            '$fromLabel is back to Pending.${_crewSummary(outcome)}',
+          ),
+        ),
+      );
+    } catch (_) {
+      // Reason is in state.errorMessage, shown inline; the dialog stays open.
+    }
+  }
+
+  /// "Reassign a responder already on another incident": every responder of
+  /// the station who is accepted or en route on a different report, each
+  /// with a Reassign here button.
+  Widget _buildReassignSection(
+    ResponderAssignmentState state,
+    List<ActiveAssignment> assignments,
+  ) {
+    final referenceById = {
+      for (final r in ref.watch(reportProvider.select((s) => s.reports)))
+        r.reportID: r.referenceNumber,
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Reassign From Another Incident',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppColors.text1,
+          ),
+        ),
+        const SizedBox(height: 2),
+        const Text(
+          'Responders already assigned or en route on another report. '
+          'Moving one sends them here and puts their old report back to '
+          'Pending. Responders already on scene are not listed.',
+          softWrap: true,
+          style: TextStyle(fontSize: 12, color: AppColors.text2),
+        ),
+        const SizedBox(height: 8),
+        for (final a in assignments)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+              decoration: BoxDecoration(
+                color: AppColors.dashBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          a.responderName.isEmpty
+                              ? 'Responder'
+                              : a.responderName,
+                          softWrap: true,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.text1,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            '${a.status == ReportStatus.dispatched ? 'En route to' : 'Assigned to'} '
+                                '${referenceById[a.reportId] ?? 'another report'}',
+                            if (a.partnerName.isNotEmpty)
+                              'Partner ${a.partnerName}',
+                            if (a.crewCount > 0)
+                              '+${a.crewCount} crew${a.vehicleName.isEmpty ? '' : ' (${a.vehicleName})'}',
+                          ].join(' · '),
+                          softWrap: true,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.text2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: state.isSubmitting
+                        ? null
+                        : () => _reassign(
+                              a,
+                              referenceById[a.reportId] ?? 'their current report',
+                            ),
+                    child: const Text('Reassign here'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   /// The vehicle crew part of the success message ('' for a solo dispatch).
@@ -157,6 +319,11 @@ class _ResponderSelectorDialogState
           );
 
     final canSubmit = state.selectedResponderId != null && !state.isSubmitting;
+
+    // Not the report being assigned (nobody is "moved" onto their own report).
+    final reassignable = state.assignments
+        .where((a) => a.reportId != widget.report.reportID)
+        .toList();
 
     final isPolice = ref.watch(
       currentDispatcherProvider.select(
@@ -231,6 +398,11 @@ class _ResponderSelectorDialogState
               onPrevious: () => _vm.setPage(page.currentPage - 1),
               onNext: () => _vm.setPage(page.currentPage + 1),
             ),
+          ],
+          // Responders busy on another incident, movable to this one
+          if (reassignable.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            _buildReassignSection(state, reassignable),
           ],
           // Selected responder living on another page
           if (selectedName != null) ...[

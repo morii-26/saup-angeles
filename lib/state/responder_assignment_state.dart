@@ -1,3 +1,4 @@
+import '/models/active_assignment.dart';
 import '/models/responder_model.dart';
 
 // Sentinel so copyWith can tell "leave this nullable field alone" apart from
@@ -13,6 +14,9 @@ class ResponderAssignmentState {
   /// the dispatcher picked (null = dispatch solo).
   final List<ResponderModel> partners;
   final String? selectedPartnerId;
+
+  /// Responders already working another report who can be moved to this one.
+  final List<ActiveAssignment> assignments;
 
   /// "Dispatch Notes / Instructions" typed in the assign dialog. Saved on the
   /// response together with the assignment; blank = no note.
@@ -31,6 +35,7 @@ class ResponderAssignmentState {
     this.selectedResponderId,
     this.partners = const [],
     this.selectedPartnerId,
+    this.assignments = const [],
     this.dispatchNote = '',
     this.isLoading = false,
     this.isSubmitting = false,
@@ -45,6 +50,7 @@ class ResponderAssignmentState {
     Object? selectedResponderId = _noChange,
     List<ResponderModel>? partners,
     Object? selectedPartnerId = _noChange,
+    List<ActiveAssignment>? assignments,
     String? dispatchNote,
     bool? isLoading,
     bool? isSubmitting,
@@ -62,6 +68,7 @@ class ResponderAssignmentState {
       selectedPartnerId: identical(selectedPartnerId, _noChange)
           ? this.selectedPartnerId
           : selectedPartnerId as String?,
+      assignments: assignments ?? this.assignments,
       dispatchNote: dispatchNote ?? this.dispatchNote,
       isLoading: isLoading ?? this.isLoading,
       isSubmitting: isSubmitting ?? this.isSubmitting,

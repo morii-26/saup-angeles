@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/models/active_assignment.dart';
 import '/models/responder_model.dart';
 import '/providers/responder_assignment_repository_provider.dart';
 import '/repositories/responder_assignment_repository.dart';
@@ -11,12 +12,14 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
   ResponderAssignmentRepository? _repository;
   StreamSubscription<List<ResponderModel>>? _subscription;
   StreamSubscription<List<ResponderModel>>? _partnerSubscription;
+  StreamSubscription<List<ActiveAssignment>>? _assignmentSubscription;
 
   @override
   ResponderAssignmentState build() {
     ref.onDispose(() {
       _subscription?.cancel();
       _partnerSubscription?.cancel();
+      _assignmentSubscription?.cancel();
     });
 
     // Repository changed (e.g. sign-out): drop any live subscription.
@@ -24,6 +27,8 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
     _subscription = null;
     _partnerSubscription?.cancel();
     _partnerSubscription = null;
+    _assignmentSubscription?.cancel();
+    _assignmentSubscription = null;
 
     _repository = ref.watch(responderAssignmentRepositoryProvider);
 
@@ -101,6 +106,28 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
     );
   }
 
+  /// Starts the live list of responders already working another report, who
+  /// can be moved to this one. Call AFTER [watchAvailableResponders], which
+  /// resets the whole state.
+  void watchReassignable() {
+    final repository = _repository;
+
+    if (repository == null) return;
+
+    _assignmentSubscription?.cancel();
+
+    _assignmentSubscription = repository.watchReassignableAssignments().listen(
+      (assignments) {
+        state = state.copyWith(assignments: assignments);
+      },
+      onError: (Object error) {
+        state = state.copyWith(
+          errorMessage: 'Failed to load responders on other incidents.',
+        );
+      },
+    );
+  }
+
   /// Picks the partner to pair, or null to dispatch solo.
   void selectPartner(String? partnerId) {
     if (partnerId != null && !state.partners.any((p) => p.id == partnerId)) {
@@ -124,6 +151,8 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
     _subscription = null;
     _partnerSubscription?.cancel();
     _partnerSubscription = null;
+    _assignmentSubscription?.cancel();
+    _assignmentSubscription = null;
   }
 
   /// A new search always starts from the first page, so the dispatcher is
@@ -181,6 +210,51 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
         reportId: reportId,
         responderId: responderId,
         partnerId: state.selectedPartnerId,
+        dispatchNote: state.dispatchNote,
+      );
+
+      state = state.copyWith(
+        isSubmitting: false,
+        selectedResponderId: null,
+        selectedPartnerId: null,
+        dispatchNote: '',
+      );
+
+      return outcome;
+    } catch (e) {
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: _dispatchErrorMessage(e),
+      );
+      rethrow;
+    }
+  }
+
+  /// Moves [assignment]'s responder (with their partner and vehicle crew)
+  /// from the report they are on to [toReportId], atomically. The note typed
+  /// in the dialog goes on the new report. Records `state.errorMessage` and
+  /// rethrows on failure, like [dispatchSelected].
+  Future<DispatchOutcome> reassignToReport({
+    required ActiveAssignment assignment,
+    required String toReportId,
+  }) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    state = state.copyWith(isSubmitting: true, errorMessage: null);
+
+    try {
+      final outcome = await repository.dispatchResponder(
+        reportId: toReportId,
+        responderId: assignment.responderId,
+        fromReportId: assignment.reportId,
+        // The buddy goes along; the crew follows from the responder's vehicle.
+        partnerId: assignment.partnerId.isEmpty ? null : assignment.partnerId,
         dispatchNote: state.dispatchNote,
       );
 

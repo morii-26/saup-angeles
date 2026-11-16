@@ -13,13 +13,13 @@ import '/providers/admin/map_pin_provider.dart';
 import '/providers/modal_guard_provider.dart';
 import '/providers/admin/global_report_provider.dart';
 import '/state/admin/global_map_state.dart';
+import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
 import '/utils/admin/date_format.dart';
 import '/utils/admin/department_style.dart';
 import '/utils/map_pins/pin_style.dart';
 import 'admin_report_detail_dialog.dart';
 import 'department_chip.dart';
-import 'location_picker_map.dart' show kDefaultStationCenter;
 import 'report_chips.dart';
 
 /// Every active incident from every department on one map. Pins are coloured
@@ -205,14 +205,33 @@ class _GlobalIncidentMapState extends ConsumerState<GlobalIncidentMap> {
       _fitAll();
     });
 
-    return Stack(
+    // The lowest allowed zoom depends on how big the map is on screen, so it
+    // is worked out from the layout (see AngelesCityBounds).
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final minZoom = AngelesCityBounds.minZoomFor(
+          Size(constraints.maxWidth, constraints.maxHeight),
+        );
+
+        return Stack(
       children: [
         GoogleMap(
           mapId: '516c7d237475ed0cf309690e',
           markerType: GoogleMapMarkerType.advancedMarker,
-          initialCameraPosition: const CameraPosition(
-            target: kDefaultStationCenter,
-            zoom: 11,
+
+          // Starts on the city centre, never zoomed out past the lock.
+          initialCameraPosition: CameraPosition(
+            target: AngelesCityBounds.center,
+            zoom: max(13.0, minZoom),
+          ),
+
+          // Angeles City lock, same as the dispatcher map: the camera cannot
+          // pan outside the box, and cannot zoom out far enough to see
+          // beyond it.
+          cameraTargetBounds: CameraTargetBounds(AngelesCityBounds.bounds),
+          minMaxZoomPreference: MinMaxZoomPreference(
+            minZoom,
+            AngelesCityBounds.maxZoom,
           ),
           mapType: s.mapType,
           markers: {
@@ -466,6 +485,8 @@ class _GlobalIncidentMapState extends ConsumerState<GlobalIncidentMap> {
             ),
           ),
       ],
+    );
+      },
     );
   }
 }

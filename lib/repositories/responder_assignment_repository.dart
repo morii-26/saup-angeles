@@ -1,3 +1,4 @@
+import '/models/active_assignment.dart';
 import '/models/responder_model.dart';
 
 /// Thrown when the chosen responder is no longer available (e.g. another
@@ -142,12 +143,28 @@ abstract class ResponderAssignmentRepository {
   ///
   /// There is no release counterpart for the primary here: responders free
   /// themselves from the mobile app when they clear an incident.
+  ///
+  /// REASSIGN TO ANOTHER REPORT: pass [fromReportId] to move a responder who
+  /// is already working another of this station's reports (accepted or en
+  /// route) onto [reportId], with no manual un-dispatch first. In the SAME
+  /// transaction the response on [fromReportId] drops the responder (and
+  /// their partner and vehicle crew, who travel with them) and goes back to
+  /// `pending`, while the responder stays locked (isAvailable: false) with
+  /// `currentReportID` pointing at [reportId]. Refused when the responder is
+  /// not the assignee of [fromReportId], or that report is already on scene
+  /// or resolved.
   Future<DispatchOutcome> dispatchResponder({
     required String reportId,
     required String responderId,
     String? partnerId,
     String? dispatchNote,
+    String? fromReportId,
   });
+
+  /// Live list of this station's responders that can be moved to another
+  /// report: the primary of every response that is accepted or en route.
+  /// Empty for a dispatcher with no station.
+  Stream<List<ActiveAssignment>> watchReassignableAssignments();
 
   /// Appends one dispatcher note to `responses/{reportId}_{serviceType}` for
   /// the signed-in dispatcher's own station, at ANY point while the response

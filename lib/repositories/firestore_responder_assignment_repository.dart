@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '/enum/emergency_type.dart';
 import '/enum/report_status.dart';
+import '/models/active_assignment.dart';
 import '/models/dispatch_note.dart';
 import '/models/responder_model.dart';
 import '/models/response_model.dart';
@@ -174,6 +175,59 @@ class FirestoreResponderAssignmentRepository
   }
 
   @override
+  Stream<List<ActiveAssignment>> watchReassignableAssignments() {
+    if (agencyId.isEmpty) return Stream.value(const <ActiveAssignment>[]);
+
+    // serviceID equality is what firestore.rules need to prove the read; the
+    // status filter is an `in`, served by merging single-field indexes.
+    return _responsesCollection
+        .where('serviceID', isEqualTo: agencyId)
+        .where(
+          'status',
+          whereIn: [ReportStatus.accepted.name, ReportStatus.dispatched.name],
+        )
+        .snapshots()
+        .map((snapshot) {
+      final assignments = <ActiveAssignment>[];
+
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final responderId = ResponseModel.assigneeOf(data);
+
+        if (responderId.isEmpty) continue;
+
+        var reportId = _trimmedString(data['reportID']);
+
+        if (reportId.isEmpty) {
+          final cut = doc.id.lastIndexOf('_');
+          reportId = cut > 0 ? doc.id.substring(0, cut) : doc.id;
+        }
+
+        assignments.add(
+          ActiveAssignment(
+            reportId: reportId,
+            responderId: responderId,
+            responderName: _trimmedString(data[ResponseModel.responderNameField]),
+            status: parseReportStatus(data['status'] as String?),
+            partnerId: ResponseModel.partnerOf(data),
+            partnerName: _trimmedString(data[ResponseModel.partnerNameField]),
+            vehicleName: _trimmedString(data[ResponseModel.vehicleNameField]),
+            crewCount: ResponseModel.coResponderIdsOf(data).length,
+          ),
+        );
+      }
+
+      assignments.sort(
+        (a, b) => a.responderName
+            .toLowerCase()
+            .compareTo(b.responderName.toLowerCase()),
+      );
+
+      return assignments;
+    });
+  }
+
+  @override
   Future<void> addDispatchNote({
     required String reportId,
     required String text,
@@ -246,8 +300,21 @@ class FirestoreResponderAssignmentRepository
     required String responderId,
     String? partnerId,
     String? dispatchNote,
+    String? fromReportId,
   }) {
     final newPartnerId = partnerId?.trim() ?? '';
+
+    // Moving a responder off another report (see the interface). Empty = a
+    // normal dispatch or same-report reassign.
+    final fromId = fromReportId?.trim() ?? '';
+
+    if (fromId.isNotEmpty && fromId == reportId) {
+      return Future.error(
+        const ReportAlreadyDispatchedException(
+          'That responder is already assigned to this report.',
+        ),
+      );
+    }
 
     // Trimmed and capped (the same cap firestore.rules enforce); blank = none.
     var noteText = dispatchNote?.trim() ?? '';
@@ -260,6 +327,9 @@ class FirestoreResponderAssignmentRepository
     final responseRef =
         _responsesCollection.doc(ResponseModel.idFor(reportId, department));
     final responderRef = _respondersCollection.doc(responderId);
+    final fromResponseRef = fromId.isEmpty
+        ? null
+        : _responsesCollection.doc(ResponseModel.idFor(fromId, department));
 
     // One transaction: either the responder is locked AND the response is
     // accepted with that responder assigned (AND a previous responder is
@@ -271,6 +341,9 @@ class FirestoreResponderAssignmentRepository
       // All reads first, then writes.
       final responseSnap = await transaction.get(responseRef);
       final responderSnap = await transaction.get(responderRef);
+      final fromSnap = fromResponseRef == null
+          ? null
+          : await transaction.get(fromResponseRef);
 
       final responseData = responseSnap.data();
       if (!responseSnap.exists || responseData == null) {
@@ -284,6 +357,38 @@ class FirestoreResponderAssignmentRepository
 
       final status = responseData['status'] as String?;
       final previousId = ResponseModel.assigneeOf(responseData);
+
+      // Reassign to another report: the responder must really be the primary
+      // of the report they are being moved off, and still be movable.
+      final fromData = fromSnap?.data();
+
+      if (fromSnap != null) {
+        if (!fromSnap.exists ||
+            fromData == null ||
+            _trimmedString(fromData['serviceID']) != agencyId ||
+            ResponseModel.assigneeOf(fromData) != responderId) {
+          throw const ResponderUnavailableException(
+            'That responder is no longer assigned to the report they were '
+            'on, so they cannot be moved.',
+          );
+        }
+
+        const movable = <String?>{'accepted', 'dispatched'};
+
+        if (!movable.contains(fromData['status'])) {
+          throw const ReportAlreadyDispatchedException(
+            'That responder is already on scene, or their report is '
+            'resolved, so they cannot be moved to another report.',
+          );
+        }
+      }
+
+      // Crew and partner of the assignment being left: they go along.
+      final movingCrewIds = fromData == null
+          ? const <String>{}
+          : ResponseModel.coResponderIdsOf(fromData).toSet();
+      final movingPartnerId =
+          fromData == null ? '' : ResponseModel.partnerOf(fromData);
 
       if (previousId == responderId) {
         throw const ReportAlreadyDispatchedException(
@@ -425,6 +530,11 @@ class FirestoreResponderAssignmentRepository
       final lockedHereAsCrew = responderData[_currentReportField] == reportId &&
           previousCoIds.contains(responderId);
 
+      // Locked to the report they are being moved off: that lock is what the
+      // transaction replaces, so it is not "busy".
+      final movingPrimary =
+          fromId.isNotEmpty && responderData[_currentReportField] == fromId;
+
       // Off duty: not in rotation, so not sendable. (A crew member already on
       // THIS report may still be made the primary on a reassign.)
       if (responderData[_dutyField] == false && !lockedHereAsCrew) {
@@ -433,7 +543,9 @@ class FirestoreResponderAssignmentRepository
         );
       }
 
-      if (responderData[_availabilityField] == false && !lockedHereAsCrew) {
+      if (responderData[_availabilityField] == false &&
+          !lockedHereAsCrew &&
+          !movingPrimary) {
         throw const ResponderUnavailableException();
       }
 
@@ -445,7 +557,11 @@ class FirestoreResponderAssignmentRepository
       for (final snap in crewSnaps) {
         final data = snap.data();
         final name = _trimmedString(data?['fullName']);
-        final reason = _crewSkipReason(data, reportId);
+        final reason = _crewSkipReason(
+          data,
+          reportId,
+          movingFrom: movingCrewIds.contains(snap.id) ? fromId : '',
+        );
 
         if (reason == null) {
           coGoing.add(snap);
@@ -500,8 +616,14 @@ class FirestoreResponderAssignmentRepository
           );
         }
 
+        // The buddy of the assignment being left may come along.
+        final partnerComesAlong = fromId.isNotEmpty &&
+            newPartnerId == movingPartnerId &&
+            partnerData[_currentReportField] == fromId;
+
         if (partnerData[_dutyField] == false &&
-            partnerData[_currentReportField] != reportId) {
+            partnerData[_currentReportField] != reportId &&
+            !partnerComesAlong) {
           throw const PartnerUnavailableException(
             'That partner is off duty.',
           );
@@ -510,7 +632,8 @@ class FirestoreResponderAssignmentRepository
         // Free, or already locked to THIS report (re-pairing the same buddy
         // while the primary is reassigned).
         if (partnerData[_availabilityField] == false &&
-            partnerData[_currentReportField] != reportId) {
+            partnerData[_currentReportField] != reportId &&
+            !partnerComesAlong) {
           throw const PartnerUnavailableException();
         }
 
@@ -598,6 +721,41 @@ class FirestoreResponderAssignmentRepository
           ).toMap(Timestamp.fromDate(AppClock.realNow())),
       ];
 
+      // Reassign to another report: the report being left loses the
+      // responder, partner and crew, and goes back to pending so it can be
+      // staffed again. One note records why. Keys are the ones firestore.rules
+      // let a dispatcher write.
+      if (fromResponseRef != null && fromData != null) {
+        final leftNotes = fromData[ResponseModel.dispatchNotesField];
+
+        transaction.update(fromResponseRef, {
+          ResponseModel.dispatchNotesField: <dynamic>[
+            if (leftNotes is List) ...leftNotes,
+            DispatchNote(
+              authorID: dispatcherId,
+              authorName: dispatcherName,
+              responderID: responderId,
+              responderName: responderName,
+              text: 'Responder reassigned to another incident.',
+            ).toMap(Timestamp.fromDate(AppClock.realNow())),
+          ],
+          ResponseModel.responderIdField: FieldValue.delete(),
+          ResponseModel.responderNameField: FieldValue.delete(),
+          ResponseModel.partnerIdField: FieldValue.delete(),
+          ResponseModel.partnerNameField: FieldValue.delete(),
+          ResponseModel.vehicleIdField: FieldValue.delete(),
+          ResponseModel.vehicleNameField: FieldValue.delete(),
+          ResponseModel.vehiclePlateField: FieldValue.delete(),
+          ResponseModel.coResponderIdsField: FieldValue.delete(),
+          ResponseModel.coRespondersField: FieldValue.delete(),
+          'status': ReportStatus.pending.name,
+          'acceptedAt': FieldValue.delete(),
+          'dispatchedAt': FieldValue.delete(),
+          'etaSeconds': FieldValue.delete(),
+          'etaDistanceMeters': FieldValue.delete(),
+        });
+      }
+
       transaction.update(responseRef, {
         // Only touched when there is a new note, so a plain reassign leaves
         // the field exactly as it was.
@@ -648,7 +806,11 @@ class FirestoreResponderAssignmentRepository
   /// Why a vehicle-mate cannot be sent with the primary, or null when they
   /// can. A mate already locked to THIS report (re-dispatch of the same crew)
   /// is fine.
-  String? _crewSkipReason(Map<String, dynamic>? data, String reportId) {
+  String? _crewSkipReason(
+    Map<String, dynamic>? data,
+    String reportId, {
+    String movingFrom = '',
+  }) {
     if (data == null) return 'Profile not found';
 
     if (data['department'] != department.name ||
@@ -663,7 +825,9 @@ class FirestoreResponderAssignmentRepository
 
     if (data['isActive'] == false) return 'Account is inactive';
 
-    final lockedHere = data[_currentReportField] == reportId;
+    // Also fine: locked to the report the crew is being moved off.
+    final lockedHere = data[_currentReportField] == reportId ||
+        (movingFrom.isNotEmpty && data[_currentReportField] == movingFrom);
 
     if (data[_dutyField] == false && !lockedHere) return 'Off duty';
 

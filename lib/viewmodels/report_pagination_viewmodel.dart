@@ -6,6 +6,7 @@ import '/enum/report_status.dart';
 import '/models/report_model.dart';
 import '/state/report_pagination_state.dart';
 import '/utils/report_filtering.dart';
+import '/utils/report_sorting.dart';
 import '/viewmodels/report_filter_viewmodel.dart';
 import '/viewmodels/reports_viewmodel.dart';
 
@@ -36,15 +37,21 @@ final allReportsProvider = Provider<List<ReportModel>>((ref) {
 
 /// Only pending / accepted / dispatched / onScene, further narrowed by the
 /// Live Incidents tab's own status/priority filters (see
-/// liveIncidentsFilterProvider), newest first. Used by both the table and
-/// the map, so filtering incidents also filters the map pins.
+/// liveIncidentsFilterProvider), ordered by priority (Critical to Low) and
+/// newest first within a priority. Used by both the table and the map, so
+/// filtering incidents also filters the map pins.
+///
+/// Sorted here rather than in the repository on purpose: this provider
+/// recomputes on every report-stream update, so a report arriving (or having
+/// its priority changed) falls into its place at once, and a newer Low report
+/// can never jump above an older Critical one.
 final activeReportsProvider = Provider<List<ReportModel>>((ref) {
   final reports = ref.watch(reportProvider.select((s) => s.reports));
   final filter = ref.watch(liveIncidentsFilterProvider);
 
   final liveOnly = reports.where((r) => liveReportStatuses.contains(r.status));
 
-  return _newestFirst(applyReportFilters(liveOnly, filter));
+  return sortByPriorityThenNewest(applyReportFilters(liveOnly, filter));
 });
 
 // ─── ViewModel ─────────────────────────────────────────────────────────────
