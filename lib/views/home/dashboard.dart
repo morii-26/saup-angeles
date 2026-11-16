@@ -8,6 +8,7 @@ import '/utils/dashboard_tabs.dart';
 import '/providers/auth_provider.dart';
 import '/providers/dashboard_navigation_provider.dart';
 import '/providers/dashboard_home_providers.dart';
+import '/providers/new_report_alert_provider.dart';
 import '/widgets/common/dashboard_shell.dart' show DashboardNavItem;
 import '/widgets/common/glass_dashboard_shell.dart';
 import '/widgets/common/notification_bell.dart';
@@ -80,6 +81,10 @@ class DashboardPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentDispatcherProvider);
     final selected = ref.watch(dashboardNavigationProvider);
+
+    // Plays the alert sound when a brand-new report arrives, whichever tab is
+    // open (it is created before any tab starts the reports stream).
+    ref.watch(newReportAlertProvider);
     final activeReports = ref.watch(
       activeReportsSummaryProvider.select((s) => s.active),
     );

@@ -422,7 +422,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _fieldHeader('Search by name or user ID'),
+          _fieldHeader('Search by name or user ID (part of an ID works)'),
           TextFormField(
             controller: _reporterController,
             autofocus: state.reporterQuery.isEmpty,
@@ -430,7 +430,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
             // Enter picks the top suggestion, same as clicking it.
             onFieldSubmitted: (_) => vm.selectFirstSuggestion(),
             decoration: _decoration(
-              'Type a name or paste a user ID',
+              'Type a name or any part of a user ID',
             ).copyWith(
               prefixIcon: const Icon(Icons.search, size: 18),
               suffixIcon: state.isSearching
@@ -452,7 +452,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
             ),
           ),
           if (state.suggestions.isNotEmpty && !state.reporterPicked)
-            _suggestionList(state.suggestions),
+            _suggestionList(state.suggestions, query),
           if (showNoMatch)
             const Padding(
               padding: EdgeInsets.only(top: 8),
@@ -493,7 +493,28 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     );
   }
 
-  Widget _suggestionList(List<ReporterMatch> suggestions) {
+  /// [text] split into plain and bold parts around the first (case-insensitive)
+  /// occurrence of [query]; just [text] when it does not contain it.
+  List<InlineSpan> _highlightMatch(String text, String query) {
+    final q = query.trim();
+    final at = q.isEmpty ? -1 : text.toLowerCase().indexOf(q.toLowerCase());
+
+    if (at < 0) return [TextSpan(text: text)];
+
+    return [
+      TextSpan(text: text.substring(0, at)),
+      TextSpan(
+        text: text.substring(at, at + q.length),
+        style: const TextStyle(
+          fontWeight: FontWeight.w700,
+          color: AppColors.text1,
+        ),
+      ),
+      TextSpan(text: text.substring(at + q.length)),
+    ];
+  }
+
+  Widget _suggestionList(List<ReporterMatch> suggestions, String query) {
     final vm = ref.read(ingestSmsReportProvider.notifier);
 
     return Container(
@@ -520,14 +541,20 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
               s.fullName.isEmpty ? '(no name)' : s.fullName,
               style: const TextStyle(fontSize: 14, color: AppColors.text1),
             ),
-            subtitle: Text(
-              [
-                if (s.contactNumber.isNotEmpty) s.contactNumber,
-                s.uid,
-                if (!s.isVerified) 'UNVERIFIED',
-              ].join('  •  '),
+            subtitle: Text.rich(
+              TextSpan(
+                style:
+                    const TextStyle(fontSize: 12.5, color: AppColors.text2),
+                children: [
+                  if (s.contactNumber.isNotEmpty)
+                    TextSpan(text: '${s.contactNumber}  •  '),
+                  // The typed part of the user ID is bold, so a partial
+                  // match shows why this account was suggested.
+                  ..._highlightMatch(s.uid, query),
+                  if (!s.isVerified) const TextSpan(text: '  •  UNVERIFIED'),
+                ],
+              ),
               softWrap: true,
-              style: const TextStyle(fontSize: 12.5, color: AppColors.text2),
             ),
             onTap: () => vm.selectReporter(s),
           );

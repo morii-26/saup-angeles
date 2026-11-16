@@ -14,9 +14,11 @@ import '/models/report_model.dart';
 import '/models/reporter_match.dart';
 import '/providers/audit_provider.dart';
 import '/providers/auth_provider.dart';
+import '/providers/reporter_directory_provider.dart';
 import '/state/ingest_sms_report_state.dart';
 import '/utils/audit/report_audit_metadata.dart';
 import '/utils/phone_number.dart';
+import '/utils/reporter_search.dart';
 import '/utils/sms_report_helpers.dart';
 import '/viewmodels/reports_viewmodel.dart'
     show reportRepositoryProvider, reporterRepositoryProvider;
@@ -45,6 +47,12 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
     // someone else starts clean. (Only the uid is watched, so a profile
     // photo change does not wipe a draft.)
     ref.watch(currentDispatcherProvider.select((d) => d?.uid));
+
+    // Live reporter directory: the suggestions are recomputed whenever it
+    // changes (it finishes loading, or an account is created or edited).
+    ref.listen(reporterDirectoryProvider, (_, next) {
+      if (next.hasValue) _refreshSuggestions();
+    });
 
     final department =
         ref.read(currentDispatcherProvider)?.department ?? EmergencyType.medical;
@@ -125,20 +133,55 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
 
     if (text.trim().length < 2) return;
 
+    // Searching the loaded directory is instant, so it needs only a short
+    // debounce; before it has loaded, a server query gets the longer one.
+    final ready = ref.read(reporterDirectoryProvider).hasValue;
+
     _searchTimer = Timer(
-      const Duration(milliseconds: 350),
+      Duration(milliseconds: ready ? 120 : 350),
       () => _search(text.trim(), run),
     );
+  }
+
+  /// Re-runs the current search against fresh directory data. Does nothing
+  /// unless the dispatcher is mid-search (a query typed, nothing picked yet).
+  void _refreshSuggestions() {
+    final query = state.reporterQuery.trim();
+
+    if (state.reporterPicked || query.length < 2) return;
+
+    _searchTimer?.cancel();
+    _search(query, ++_searchRun);
+  }
+
+  /// Local search when the directory is loaded; otherwise the server prefix
+  /// search (user ID from 2 characters, names as before).
+  Future<List<ReporterMatch>> _runSearch(String query) async {
+    final directory = ref.read(reporterDirectoryProvider).value;
+
+    if (directory != null) {
+      return searchReporterDirectory<ReporterMatch>(
+        directory,
+        query,
+        uidOf: (m) => m.uid,
+        nameOf: (m) => m.fullName,
+        contactOf: (m) => m.contactNumber,
+      );
+    }
+
+    return ref.read(reporterRepositoryProvider).searchReporters(query);
   }
 
   Future<void> _search(String query, int run) async {
     if (run != _searchRun) return;
 
-    state = state.copyWith(isSearching: true, searchError: null);
+    final local = ref.read(reporterDirectoryProvider).hasValue;
+
+    // No spinner for an instant local search (it would only flicker).
+    if (!local) state = state.copyWith(isSearching: true, searchError: null);
 
     try {
-      final results =
-          await ref.read(reporterRepositoryProvider).searchReporters(query);
+      final results = await _runSearch(query);
 
       if (run != _searchRun) return;
 
@@ -157,6 +200,7 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
         suggestions: results,
         isSearching: false,
         searchedQuery: query,
+        searchError: null,
       );
     } catch (e, stackTrace) {
       debugPrint('[LOG SMS] Reporter search failed: $e');

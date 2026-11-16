@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '/utils/epoch_millis.dart';
 
 import '/enum/emergency_type.dart';
 
@@ -50,7 +51,10 @@ class DispatcherAccount {
       employeeId: (map['employeeId'] as String?) ?? '',
       contactNumber: (map['contactNumber'] as String?) ?? '',
       department: matches.first,
-      createdAt: createdAt is Timestamp ? createdAt.toDate() : null,
+      createdAt: parseEpochDateTime(
+        createdAt,
+        secondsBelow: kEpochSecondsCutoff,
+      ),
       assignedAgencyID: (map['serviceID'] as String?)?.trim().isNotEmpty == true
           ? (map['serviceID'] as String).trim()
           : ((map['assignedAgencyID'] as String?) ?? ''),

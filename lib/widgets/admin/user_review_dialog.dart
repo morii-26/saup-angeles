@@ -259,12 +259,24 @@ class UserReviewDialog extends ConsumerWidget {
                     ],
                   ),
           ),
-          if (user.details.isNotEmpty)
+          if (user.details.isNotEmpty ||
+              user.birthDate != null ||
+              user.createdAt != null)
             DialogSection(
               title: 'Profile Details',
               icon: Icons.person_outline,
               child: DialogFieldGrid(
                 children: [
+                  if (user.birthDateLabel != null)
+                    DialogField(
+                      label: 'Birth Date',
+                      value: user.birthDateLabel!,
+                    ),
+                  if (user.createdAtLabel != null)
+                    DialogField(
+                      label: 'Account Created',
+                      value: user.createdAtLabel!,
+                    ),
                   for (final e in user.details.entries)
                     DialogField(label: e.key, value: e.value),
                 ],

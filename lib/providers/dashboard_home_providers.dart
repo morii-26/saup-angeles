@@ -134,7 +134,11 @@ final todayIncidentStatsProvider =
 
 // ─── Dispatch queue ────────────────────────────────────────────────────────
 
-enum DispatchQueueStatus { enRoute, onScene, available }
+/// Where a unit stands in the queue. [onCall] covers a unit locked to a
+/// report whose status is not (yet) dispatched or on scene: accepted but not
+/// dispatched, pending, already resolved but not released, or a report this
+/// station's list does not hold.
+enum DispatchQueueStatus { dispatched, onScene, onCall, available }
 
 class DispatchQueueEntry {
   const DispatchQueueEntry({
@@ -147,13 +151,51 @@ class DispatchQueueEntry {
   final String responderId;
   final String name;
 
-  /// Second line, e.g. "En Route • RPT-20261114-68893".
+  /// Second line, driven by the live report status, e.g.
+  /// "Dispatched • RPT-20261114-68893" or "Available • Paramedic".
   final String detail;
   final DispatchQueueStatus status;
 }
 
-/// Units on a call first (en route, then on scene), then free ones, at most
-/// [limit]. Only active responders are considered.
+/// The queue bucket for a unit sent to a report whose status (as this
+/// station sees it: the station's own response) is [reportStatus]. Null means
+/// the report is not in the list.
+DispatchQueueStatus dispatchQueueStatusFor(ReportStatus? reportStatus) {
+  switch (reportStatus) {
+    case ReportStatus.dispatched:
+      return DispatchQueueStatus.dispatched;
+    case ReportStatus.onScene:
+      return DispatchQueueStatus.onScene;
+    case ReportStatus.pending:
+    case ReportStatus.accepted:
+    case ReportStatus.resolved:
+    case null:
+      return DispatchQueueStatus.onCall;
+  }
+}
+
+/// The wording for a unit on a call, from the live [reportStatus] and the
+/// report's [reference] number ('' when unknown).
+String dispatchQueueDetailFor(ReportStatus? reportStatus, String reference) {
+  final label = switch (reportStatus) {
+    ReportStatus.dispatched => 'Dispatched',
+    ReportStatus.onScene => 'On Scene',
+    ReportStatus.accepted => 'Assigned • awaiting dispatch',
+    ReportStatus.pending => 'Assigned • awaiting acceptance',
+    ReportStatus.resolved => 'Report resolved • releasing unit',
+    null => 'On a call',
+  };
+
+  final ref = reference.trim();
+
+  return ref.isEmpty ? label : '$label • $ref';
+}
+
+/// Units on a call first (dispatched, then on scene, then other call states),
+/// then available ones, at most [limit]. Only active responders are
+/// considered. Each description follows the live status of the report the
+/// unit is sent to, so it changes the moment the response moves from
+/// dispatched to on scene to resolved.
 List<DispatchQueueEntry> buildDispatchQueue(
   List<ResponderModel> responders,
   List<ReportModel> reports, {
@@ -170,18 +212,17 @@ List<DispatchQueueEntry> buildDispatchQueue(
 
     if (responder.isOnIncident) {
       final report = byId[responder.currentReportID];
-      final onScene = report?.status == ReportStatus.onScene;
-      final reference = report?.referenceNumber ?? '';
-      final label = onScene ? 'On Scene' : 'En Route';
+      final status = report?.status;
 
       entries.add(
         DispatchQueueEntry(
           responderId: responder.id,
           name: name,
-          detail: reference.isEmpty ? label : '$label • $reference',
-          status: onScene
-              ? DispatchQueueStatus.onScene
-              : DispatchQueueStatus.enRoute,
+          detail: dispatchQueueDetailFor(
+            status,
+            report?.referenceNumber ?? '',
+          ),
+          status: dispatchQueueStatusFor(status),
         ),
       );
     } else if (responder.isDispatchable) {
@@ -189,7 +230,7 @@ List<DispatchQueueEntry> buildDispatchQueue(
         DispatchQueueEntry(
           responderId: responder.id,
           name: name,
-          detail: responder.role.displayName,
+          detail: 'Available • ${responder.role.displayName}',
           status: DispatchQueueStatus.available,
         ),
       );

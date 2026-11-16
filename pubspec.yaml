@@ -55,6 +55,7 @@ dependencies:
   http: ^1.6.0
   firebase_database: ^12.6.0
   intl: ^0.20.3
+  audioplayers: ^6.5.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -81,6 +82,7 @@ flutter:
   # licensed under the SIL Open Font License.
   assets:
     - assets/images/logo.png
+    - assets/sounds/new_report.mp3
     - assets/fonts/NotoSans-Regular.ttf
     - assets/fonts/NotoSans-Bold.ttf
 

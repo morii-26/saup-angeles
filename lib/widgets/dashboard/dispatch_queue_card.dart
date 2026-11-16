@@ -8,7 +8,8 @@ import '/widgets/glass/glass_pieces.dart';
 
 /// Light glass card (same surface as the roster, statistics and incidents
 /// cards) listing the units that are on a call or free to dispatch
-/// (see [buildDispatchQueue]). Reads the live responders and reports.
+/// (see [buildDispatchQueue]). Reads the live responders and reports; each
+/// entry's description follows the live status of its report.
 class DispatchQueueCard extends ConsumerWidget {
   const DispatchQueueCard({
     super.key,
@@ -174,7 +175,7 @@ class _QueueTile extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (entry.status == DispatchQueueStatus.enRoute) ...[
+                    if (entry.status == DispatchQueueStatus.dispatched) ...[
                       const SizedBox(width: 6),
                       const PulseDot(
                         color: GlassColors.themeRed,
@@ -222,13 +223,24 @@ class _QueueTile extends StatelessWidget {
 
   static _TileStyle _styleFor(DispatchQueueStatus status) {
     switch (status) {
-      case DispatchQueueStatus.enRoute:
+      case DispatchQueueStatus.dispatched:
         return const _TileStyle(
           icon: Icons.directions_car_filled_rounded,
           iconColor: GlassColors.textFull,
           iconBackground: GlassColors.lighterBlue,
           iconBorder: GlassColors.cardBorder,
-          chipLabel: 'En Route',
+          chipLabel: 'Dispatched',
+          chipForeground: GlassColors.danger,
+          chipBackground: GlassColors.lighterOrange,
+          chipBorder: GlassColors.redTint,
+        );
+      case DispatchQueueStatus.onCall:
+        return const _TileStyle(
+          icon: Icons.assignment_ind_outlined,
+          iconColor: GlassColors.textFull,
+          iconBackground: GlassColors.lighterBlue,
+          iconBorder: GlassColors.cardBorder,
+          chipLabel: 'On Call',
           chipForeground: GlassColors.danger,
           chipBackground: GlassColors.lighterOrange,
           chipBorder: GlassColors.redTint,

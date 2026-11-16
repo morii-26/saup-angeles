@@ -15,6 +15,12 @@ abstract class ReporterRepository {
   /// with it. Returns at most [limit] matches; [] for a query under 2 chars.
   Future<List<ReporterMatch>> searchReporters(String query, {int limit = 8});
 
+  /// Live, lightweight list of every `users` account (ID, name, contact
+  /// number, review state only). The Log SMS Report form searches it locally,
+  /// which is what allows partial / substring matching on the user ID, and it
+  /// updates by itself when an account is created or changes.
+  Stream<List<ReporterMatch>> watchReporterDirectory();
+
   /// Live view of the `users/{userId}` account for the Report Details dialog:
   /// its verification status and profile picture. Emits null when there is no
   /// such account (a guest or SMS reporter, or a deleted user). A document with

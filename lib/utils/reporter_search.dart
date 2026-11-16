@@ -19,10 +19,15 @@ Set<String> prefixVariants(String token) {
 }
 
 /// True for something that could be (the start of) a user ID: one word of
-/// letters, digits, '_' or '-', at least 6 characters. (Firebase UIDs are
-/// letters and digits; '_' and '-' cover custom or imported IDs.)
+/// letters, digits, '_' or '-', at least 2 characters, so a half-typed ID
+/// already finds accounts. (Firebase UIDs are letters and digits; '_' and '-'
+/// cover custom or imported IDs.)
 bool looksLikeUserIdQuery(String query) =>
-    RegExp(r'^[A-Za-z0-9_-]{6,}$').hasMatch(query.trim());
+    RegExp(r'^[A-Za-z0-9_-]{2,}$').hasMatch(query.trim());
+
+/// Shortest fragment matched ANYWHERE inside a user ID. Shorter fragments
+/// only match the start of an ID, otherwise two letters match half the users.
+const int kMinIdSubstringLength = 3;
 
 /// The typed query as words: "Ignacio, Mel" and "Ignacio  Mel" both become
 /// [Ignacio, Mel]. Commas and semicolons are separators, not part of a name.
@@ -100,4 +105,81 @@ int compareReporterRank(String a, String b, String query) {
   if (aStarts != bStarts) return aStarts ? -1 : 1;
 
   return a.toLowerCase().compareTo(b.toLowerCase());
+}
+
+/// Local, case-insensitive search of an already-loaded reporter directory.
+/// This is what makes the autocomplete work on an INCOMPLETE user ID, which a
+/// Firestore query cannot do (it only does case-sensitive prefix matching).
+///
+/// A user ID matches when it equals, starts with, or (from
+/// [kMinIdSubstringLength] characters) contains the typed text. Names match
+/// like [reporterNameMatches]; a number-only query of 4+ digits also matches
+/// contact numbers. Best matches come first:
+///
+///  0 exact user ID (as typed)      1 same ID, different case
+///  2 ID starts with the text       3 full name starts with the text
+///  4 every typed word starts a name word
+///  5 ID contains the text          6 contact number contains the digits
+///
+/// Ties are alphabetical. Returns at most [limit]; [] for under 2 characters.
+List<M> searchReporterDirectory<M>(
+  Iterable<M> directory,
+  String query, {
+  required String Function(M) uidOf,
+  required String Function(M) nameOf,
+  required String Function(M) contactOf,
+  int limit = 8,
+}) {
+  final q = query.trim();
+
+  if (q.length < 2) return const [];
+
+  final qLower = q.toLowerCase();
+  final nameQuery = reporterQueryTokens(q).join(' ');
+  final idLike = looksLikeUserIdQuery(q);
+  final digits = q.replaceAll(RegExp(r'\D'), '');
+  final digitsOnly = RegExp(r'^[\d\s+()-]+$').hasMatch(q) && digits.length >= 4;
+
+  final ranked = <({int tier, M item})>[];
+
+  for (final item in directory) {
+    final uid = uidOf(item);
+    final name = nameOf(item);
+    final uidLower = uid.toLowerCase();
+
+    int? tier;
+
+    if (uid == q) {
+      tier = 0;
+    } else if (idLike && uidLower == qLower) {
+      tier = 1;
+    } else if (idLike && uidLower.startsWith(qLower)) {
+      tier = 2;
+    } else if (nameQuery.isNotEmpty && name.toLowerCase().startsWith(qLower)) {
+      tier = 3;
+    } else if (nameQuery.isNotEmpty && reporterNameMatches(name, nameQuery)) {
+      tier = 4;
+    } else if (idLike &&
+        q.length >= kMinIdSubstringLength &&
+        uidLower.contains(qLower)) {
+      tier = 5;
+    } else if (digitsOnly &&
+        contactOf(item).replaceAll(RegExp(r'\D'), '').contains(digits)) {
+      tier = 6;
+    }
+
+    if (tier != null) ranked.add((tier: tier, item: item));
+  }
+
+  ranked.sort((a, b) {
+    if (a.tier != b.tier) return a.tier.compareTo(b.tier);
+
+    final byName = nameOf(a.item).toLowerCase().compareTo(
+          nameOf(b.item).toLowerCase(),
+        );
+
+    return byName != 0 ? byName : uidOf(a.item).compareTo(uidOf(b.item));
+  });
+
+  return [for (final r in ranked.take(limit)) r.item];
 }

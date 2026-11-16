@@ -63,8 +63,20 @@ const USER_FIELDS = [
  * @return {?number} Epoch milliseconds, or null when it is not a Timestamp.
  */
 function toMillis(value) {
-  return value && typeof value.toMillis === "function" ?
-    value.toMillis() : null;
+  if (value === null || value === undefined) return null;
+
+  // Firestore Timestamp (legacy documents).
+  if (typeof value.toMillis === "function") return value.toMillis();
+
+  // int64 epoch milliseconds (current format). Values below 1e11 are epoch
+  // seconds.
+  const num = typeof value === "string" && value.trim() !== "" ?
+    Number(value) : value;
+  if (typeof num === "number" && Number.isFinite(num) && num >= 0) {
+    return num < 1e11 ? num * 1000 : num;
+  }
+
+  return null;
 }
 
 /**

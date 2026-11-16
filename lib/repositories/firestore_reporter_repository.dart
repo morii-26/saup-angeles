@@ -48,6 +48,13 @@ class FirestoreReporterRepository implements ReporterRepository {
   }
 
   @override
+  Stream<List<ReporterMatch>> watchReporterDirectory() {
+    return _usersCollection.snapshots().map(
+      (snapshot) => [for (final doc in snapshot.docs) _toMatch(doc)],
+    );
+  }
+
+  @override
   Stream<ReporterAccount?> watchReporterAccount(String userId) {
     final id = userId.trim();
 

@@ -129,6 +129,22 @@ class CitizenUser {
   }
   final DateTime? createdAt;
 
+  /// Date of birth. Stored as int64 epoch milliseconds in `users`; null when
+  /// missing or unreadable.
+  final DateTime? birthDate;
+
+  /// `May 4, 1999 (age 27)`, or null when there is no readable birth date.
+  String? get birthDateLabel {
+    final birth = birthDate;
+    if (birth == null) return null;
+
+    return '${formatDateOnly(birth)} (age ${ageOn(birth, AppClock.now())})';
+  }
+
+  /// `Oct 12, 2026 - 3:45 PM`, or null when the creation time is unknown.
+  String? get createdAtLabel => createdAt?.millisecondsSinceEpoch
+      .toReadableDateTime(fallback: '');
+
   /// When the account started waiting for review. Null for accounts that were
   /// already pending before the stamp existed.
   final DateTime? submittedAt;
@@ -190,6 +206,7 @@ class CitizenUser {
     required this.reviewedAt,
     required this.reviewedBy,
     required this.createdAt,
+    this.birthDate,
     required this.submittedAt,
     required this.isSetup,
     required this.verifiedAt,
@@ -211,6 +228,7 @@ class CitizenUser {
     'verificationStatus', 'verifiedAt', 'verifiedBy', 'rejectionReason',
     'rejectionCode', 'canResubmit', 'reviewedAt', 'reviewedBy',
     'rejectedAt', 'rejectedBy', 'createdAt', 'verificationSubmittedAt',
+    'birthDate',
     'isSetup', 'firstName',
     'middleName', 'lastName', 'fullName', 'displayName', 'name', 'email',
     'phone', 'phoneNumber', 'contactNumber', 'photoURL', 'photoUrl',
@@ -265,10 +283,10 @@ class CitizenUser {
       return '';
     }
 
-    DateTime? time(String key) {
-      final v = map[key];
-      return v is Timestamp ? v.toDate() : null;
-    }
+    // int64 epoch milliseconds (current format), or a legacy Timestamp;
+    // never throws. `createdAt` also accepts epoch seconds.
+    DateTime? time(String key) =>
+        parseEpochDateTime(map[key], secondsBelow: kEpochSecondsCutoff);
 
     // int, legacy Timestamp or numeric string; never throws.
     int? millis(String key) => parseEpochMillis(map[key]);
@@ -345,6 +363,7 @@ class CitizenUser {
           ? null
           : text([UserVerificationFields.reviewedBy]),
       createdAt: time('createdAt'),
+      birthDate: parseBirthDate(map['birthDate'], now: AppClock.now()),
       submittedAt: time(UserVerificationFields.submittedAt),
       isSetup: map['isSetup'] == true,
       verifiedAt: time('verifiedAt'),
