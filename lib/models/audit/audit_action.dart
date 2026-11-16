@@ -1,0 +1,234 @@
+import 'audit_constants.dart';
+
+/// Every audited action. The `code` strings are the contract shared with the
+/// mobile app and with functions/audit.js; never rename one.
+///
+/// Where each is written:
+///  * client (Flutter web): dispatcherLogin/Logout, superAdminLogin/Logout,
+///    sessionRevoked, reportCreateSms, reportExportPdf
+///  * server (Cloud Function triggers): reportForwarded (forwardReport
+///    callable), reportDispatch, reportPriorityUpdated,
+///    responseCreated, responseStatusChanged, responseAssignmentChanged,
+///    responderCreated, userVerified, emergencyServiceCreated,
+///    reportPrankFlagged, reportPrankUnflagged, userDeactivated,
+///    userReactivated
+///  * mobile app: the first block
+enum AuditAction {
+  // --- Existing mobile actions ---
+  login('auth.login', AuditCategory.auth, 'Login'),
+  logout('auth.logout', AuditCategory.auth, 'Logout'),
+  passwordChanged(
+    'auth.password_changed',
+    AuditCategory.auth,
+    'Password changed',
+  ),
+  passwordChangeFailed(
+    'auth.password_change_failed',
+    AuditCategory.auth,
+    'Password change failed',
+  ),
+  phoneLinked('auth.phone_linked', AuditCategory.auth, 'Phone linked'),
+  reactivationOtpVerified(
+    'auth.reactivation_otp_verified',
+    AuditCategory.auth,
+    'Reactivation OTP verified',
+  ),
+  reactivationOtpFailed(
+    'auth.reactivation_otp_failed',
+    AuditCategory.auth,
+    'Reactivation OTP failed',
+  ),
+  emergencyCallInitiated(
+    'emergency.call_initiated',
+    AuditCategory.emergency,
+    'Emergency call initiated',
+  ),
+  smsFallbackLaunched(
+    'emergency.sms_fallback_launched',
+    AuditCategory.emergency,
+    'SMS fallback launched',
+  ),
+  reportSubmitFailed(
+    'report.submit_failed',
+    AuditCategory.report,
+    'Report submit failed',
+  ),
+
+  // --- Dispatcher and web auth ---
+  dispatcherLogin(
+    'auth.dispatcher_login',
+    AuditCategory.auth,
+    'Dispatcher login',
+  ),
+  dispatcherLogout(
+    'auth.dispatcher_logout',
+    AuditCategory.auth,
+    'Dispatcher logout',
+  ),
+
+  // Added beyond the original list so Super Admin sessions are audited too.
+  superAdminLogin(
+    'auth.super_admin_login',
+    AuditCategory.auth,
+    'Super Admin login',
+  ),
+  superAdminLogout(
+    'auth.super_admin_logout',
+    AuditCategory.auth,
+    'Super Admin logout',
+  ),
+
+  // Single-session enforcement: written by the browser that was signed out
+  // because the same account signed in somewhere else (dispatcher or Super
+  // Admin). metadata.reason is 'concurrent_login'.
+  sessionRevoked(
+    'auth.session_revoked',
+    AuditCategory.auth,
+    'Session revoked',
+  ),
+
+  // Super Admin account security (written by functions/security.js and
+  // functions/succession.js).
+  recoveryContactChanged(
+    'auth.recovery_contact_changed',
+    AuditCategory.auth,
+    'Recovery contact changed',
+  ),
+  successionScheduled(
+    'auth.succession_scheduled',
+    AuditCategory.auth,
+    'Super Admin handover scheduled',
+  ),
+  successionCancelled(
+    'auth.succession_cancelled',
+    AuditCategory.auth,
+    'Super Admin handover cancelled',
+  ),
+  successionCompleted(
+    'auth.succession_completed',
+    AuditCategory.auth,
+    'Super Admin handover completed',
+  ),
+
+  // --- Dispatcher report management ---
+  reportCreateSms(
+    'report.create_sms',
+    AuditCategory.report,
+    'SMS report created',
+  ),
+  reportForwarded(
+    'report.forwarded',
+    AuditCategory.report,
+    'Report forwarded',
+  ),
+  reportDispatch('report.dispatch', AuditCategory.report, 'Responder dispatched'),
+  reportPriorityUpdated(
+    'report.priority_updated',
+    AuditCategory.report,
+    'Priority updated',
+  ),
+  reportExportPdf('report.export_pdf', AuditCategory.report, 'PDF exported'),
+  reportPrankFlagged(
+    'report.prank_flagged',
+    AuditCategory.report,
+    'Report flagged as prank',
+  ),
+  reportPrankUnflagged(
+    'report.prank_unflagged',
+    AuditCategory.report,
+    'Prank flag removed',
+  ),
+
+  // --- Per-service responses (written by Cloud Functions; targetType
+  // 'response', metadata.reportID names the report) ---
+  responseCreated(
+    'response.created',
+    AuditCategory.report,
+    'Service response created',
+  ),
+  responseStatusChanged(
+    'response.status_changed',
+    AuditCategory.report,
+    'Response status changed',
+  ),
+  responseAssignmentChanged(
+    'response.assignment_changed',
+    AuditCategory.report,
+    'Response responder changed',
+  ),
+
+  // --- Responder management ---
+  responderCreated(
+    'responder.created',
+    AuditCategory.responder,
+    'Responder created',
+  ),
+
+  // --- Super Admin ---
+  userVerified('user.verified', AuditCategory.userManagement, 'User verified'),
+  emergencyServiceCreated(
+    'emergency_service.created',
+    AuditCategory.emergencyService,
+    'Emergency service created',
+  ),
+
+  dispatcherDeleted(
+  'dispatcher.deleted',
+  AuditCategory.userManagement,
+  'Dispatcher deleted',
+),
+
+  // Written by the setReportPrankFlag Cloud Function.
+  userDeactivated(
+    'user.deactivated',
+    AuditCategory.userManagement,
+    'User deactivated',
+  ),
+  userReactivated(
+    'user.reactivated',
+    AuditCategory.userManagement,
+    'User reactivated',
+  ),
+
+  // Minor guardian consent: a Super Admin resets a minor's email send limit
+  // (written by the web app, like PDF exports).
+  userConsentLimitReset(
+    'user.consent_limit_reset',
+    AuditCategory.userManagement,
+    'Consent send limit reset',
+  ),
+
+  // Prank appeals: a Super Admin lifts a prank lock (written by the web app;
+  // the flag / unflag entries themselves are written by the Cloud Function).
+  userPrankLockLifted(
+    'user.prank_lock_lifted',
+    AuditCategory.userManagement,
+    'Prank lock lifted',
+  ),
+
+  // Backup & restore (written by the backup Cloud Functions; targetType
+  // 'backup').
+  backupCreated('backup.created', AuditCategory.backup, 'Backup created'),
+  backupRestored('backup.restored', AuditCategory.backup, 'Backup restored'),
+  backupDownloaded(
+    'backup.downloaded',
+    AuditCategory.backup,
+    'Backup downloaded',
+  ),
+  backupDeleted('backup.deleted', AuditCategory.backup, 'Backup deleted');
+
+  const AuditAction(this.code, this.category, this.label);
+
+  final String code;
+  final String category;
+  final String label;
+
+  /// Null for a code this build doesn't know (e.g. added by a newer mobile
+  /// release); callers fall back to showing the raw code.
+  static AuditAction? fromCode(String code) {
+    for (final action in values) {
+      if (action.code == code) return action;
+    }
+    return null;
+  }
+}

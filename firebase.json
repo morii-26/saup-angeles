@@ -1,0 +1,52 @@
+{
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      { "source": "**", "destination": "/index.html" }
+    ]
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "capstone-project-ae71f",
+          "appId": "1:794094290044:android:60c11d8b4533a76e7e75f9",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "capstone-project-ae71f",
+          "configurations": {
+            "android": "1:794094290044:android:60c11d8b4533a76e7e75f9",
+            "ios": "1:794094290044:ios:5698eed59a29f09c7e75f9",
+            "macos": "1:794094290044:ios:5698eed59a29f09c7e75f9",
+            "web": "1:794094290044:web:4558bac297844fd07e75f9",
+            "windows": "1:794094290044:web:3709ec39fe1a1ebc7e75f9"
+          }
+        }
+      }
+    }
+  },
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "disallowLegacyRuntimeConfig": true,
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log",
+        "*.local"
+      ],
+      "predeploy": [
+        "npm --prefix \"$RESOURCE_DIR\" run lint"
+      ]
+    }
+  ]
+}

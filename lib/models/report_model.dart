@@ -1,0 +1,553 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import '/services/clock/app_clock.dart';
+
+import 'guidance_answer_model.dart';
+import 'response_model.dart';
+import 'service_status_summary.dart';
+import '/enum/emergency_type.dart';
+import '/enum/report_status.dart';
+import '/enum/report_type.dart';
+import '/enum/police_concern_type.dart';
+import '/enum/fire_type.dart';
+import '/enum/report_priority.dart';
+
+class ReportModel {
+  final String additionalInformation;
+  // LEGACY (pre-responses). Removed once every screen reads `responses`.
+  final String assignedAgencyID;
+
+  // Denormalized name of the agency (emergency service) handling the report,
+  // copied from the responder at dispatch time together with
+  // [assignedAgencyID]. Kept so the table/map can show it without a lookup
+  // and so history survives a station being renamed.
+  final String assignedAgencyName;
+  final List<dynamic> attachments;
+  final DateTime createdAt;
+  final String description;
+  final GeoPoint location;
+  final String referenceNumber;
+  final String reportID;
+  final DateTime? resolvedAt;
+
+  final ReportStatus status;
+  final EmergencyType emergencyType;
+  final ReportType reportType;
+
+  final String userID;
+  final List<dynamic> victims;
+
+  final List<GuidanceAnswerModel> guidanceAnswers;
+
+  // Dispatch fields. The name is denormalized onto the report at dispatch
+  // time, because a busy responder no longer appears in the "available
+  // responders" list and we still want to show who was sent.
+  final String assignedTo;
+  final String assignedResponderName;
+
+  // Police buddy system: the partner officer paired with [assignedTo] and
+  // their display name. They live on the station's `responses` doc (copied
+  // here by asSeenBy / withResponses) like the primary responder does.
+  final String assignedPartnerID;
+  final String assignedPartnerName;
+  final DateTime? dispatchedAt;
+  final DateTime? arrivedAt;
+
+  // Only meaningful when emergencyType == EmergencyType.police; null for
+  // fire/medical reports. Set by the reporting app, not dispatcher-editable.
+  final PoliceConcernTypeEnum? policeConcernType;
+
+  // Only meaningful when emergencyType == EmergencyType.fire; null for
+  // police/medical reports and for fire reports filed before this field
+  // existed. Set by the reporting app, like policeConcernType.
+  final FireTypeEnum? fireType;
+
+  // Dispatcher-adjustable. Defaults to medium when absent from Firestore
+  // (e.g. reports created before this field existed).
+  final ReportPriorityEnum priority;
+
+  // Reports ingested by a dispatcher from an SMS (see IngestSmsReportViewModel).
+  // [contactNumber] and [reporterName] are denormalized so a guest reporter
+  // (no `users` account, so userID is '') still shows up properly. [source]
+  // is '' for app-submitted reports and 'sms' for ingested ones.
+  final String contactNumber;
+  final String reporterName;
+  final String source;
+
+  // Free-text landmark near the incident ("beside the barangay hall"), typed
+  // by the dispatcher in Log SMS Report. '' when absent.
+  final String landmark;
+
+  // Set by a dispatcher through the setReportPrankFlag Cloud Function (never
+  // written directly from the browser; firestore.rules forbids it). Absent on
+  // older documents and on reports filed by the mobile app, so it defaults to
+  // false. Deliberately NOT part of toMap(): updateReport() overwrites with
+  // toMap(), and a stale copy of this flag must never clobber a flag/unflag
+  // that landed in the meantime.
+  final bool isPrank;
+
+  // When the prank flag was set (server timestamp). Null when not flagged.
+  // Read-only, like [isPrank]; not part of toMap().
+  final DateTime? prankFlaggedAt;
+
+  // [responses] Station of the PRIMARY service (emergencyServices doc ID).
+  // Set by the onReportCreated Cloud Function, or by the dispatcher's own
+  // station for a Log SMS Report. Never written by updateReport(). '' when
+  // unrouted. Each service's own station lives on its `responses` doc.
+  final String serviceID;
+
+  // [responses] 'unrouted' when no active station of the type exists (a Super
+  // Admin must re-route). '' on documents that predate routing.
+  final String routingStatus;
+
+  // [responses] Services besides the primary one (incidentType). Each gets its
+  // own `responses/{reportID}_{type}` document.
+  final List<EmergencyType> secondaryServices;
+
+  // Free-text description of where the incident is, from the reporting app.
+  final String locationDescription;
+
+  // [responses] Set when this report is "as seen by" one station (see
+  // asSeenBy): that station's response, whose status/assignee/timestamps have
+  // been copied onto the legacy fields below. Null for a raw report.
+  final ResponseModel? response;
+
+  // [responses] Every service's response to this report. Filled only for the
+  // Super Admin (the one role that can read all of them); empty for a
+  // dispatcher, who sees just their station's [response].
+  final List<ResponseModel> allResponses;
+
+  // [responses] The report's own derived status (the headline), kept when
+  // [status] has been replaced by the station's response status.
+  final ReportStatus? overallStatus;
+
+  // [responses] What every service has published about its response (status
+  // and assigned unit, never notes or attachments), copied onto the report by
+  // the syncServiceStatuses Cloud Function. Read it through
+  // [serviceStatusEntries], which adds this station's live response.
+  final List<ServiceStatusSummary> publishedServiceStatuses;
+
+  const ReportModel({
+    required this.additionalInformation,
+    this.assignedAgencyID = '',
+    this.assignedAgencyName = '',
+    required this.attachments,
+    required this.createdAt,
+    required this.description,
+    required this.location,
+    required this.referenceNumber,
+    required this.reportID,
+    this.resolvedAt,
+    required this.status,
+    required this.emergencyType,
+    required this.reportType,
+    required this.userID,
+    required this.victims,
+    required this.guidanceAnswers,
+    this.assignedTo = '',
+    this.assignedResponderName = '',
+    this.assignedPartnerID = '',
+    this.assignedPartnerName = '',
+    this.dispatchedAt,
+    this.arrivedAt,
+    this.policeConcernType,
+    this.fireType,
+    this.priority = ReportPriorityEnum.medium,
+    this.contactNumber = '',
+    this.reporterName = '',
+    this.source = '',
+    this.landmark = '',
+    this.isPrank = false,
+    this.prankFlaggedAt,
+    this.serviceID = '',
+    this.routingStatus = '',
+    this.secondaryServices = const [],
+    this.locationDescription = '',
+    this.response,
+    this.allResponses = const [],
+    this.overallStatus,
+    this.publishedServiceStatuses = const [],
+  });
+
+  /// False for an SMS report logged for someone with no app account
+  /// (userID is ''). Guard every `users/{userID}` lookup and every per-user
+  /// action (prank strikes, reporter profile) with this; don't assume userID
+  /// points at a users doc.
+  bool get hasAppUser => userID.isNotEmpty;
+
+  /// A report can be exported to PDF only once it is final. Every single-
+  /// report export button (dispatcher and Super Admin) keys off this, and it
+  /// matches what the bulk-export checkboxes already allow.
+  bool get canExportPdf => status == ReportStatus.resolved;
+
+  /// A partner officer is paired with the assigned responder.
+  bool get hasPartner => assignedPartnerID.isNotEmpty;
+
+  /// The primary responder's name, falling back to their id for responses
+  /// that predate stored names. '' when nobody is assigned.
+  String get assignedPrimaryLabel =>
+      assignedResponderName.isNotEmpty ? assignedResponderName : assignedTo;
+
+  /// "Juan Dela Cruz & PO2 Pedro Santos", or just the primary when there is
+  /// no partner. '' when nobody is assigned.
+  String get assignedUnitLabel {
+    final primary = assignedPrimaryLabel;
+    if (primary.isEmpty) return '';
+    if (assignedPartnerName.isEmpty) return primary;
+    return '$primary & $assignedPartnerName';
+  }
+
+  /// No active station of the incident's type existed when it was filed.
+  bool get isUnrouted => routingStatus == 'unrouted';
+
+  /// The report's headline status (derived from all services' responses).
+  ReportStatus get headlineStatus => overallStatus ?? status;
+
+  /// This report as one station sees it: [status], [assignedTo],
+  /// [dispatchedAt], [arrivedAt], [resolvedAt] and [assignedAgencyID] come
+  /// from that station's [response] (the report no longer carries them), and
+  /// the report's own status is kept in [overallStatus]. This is what lets
+  /// the existing tables and dialogs keep reading `report.status` while the
+  /// data lives on `responses`. [assignedResponderName] is the name stored on
+  /// the response (empty on older ones; the repository then looks it up).
+  ReportModel asSeenBy(ResponseModel r) {
+    return ReportModel(
+      additionalInformation: additionalInformation,
+      assignedAgencyID: r.serviceID,
+      assignedAgencyName: assignedAgencyName,
+      attachments: attachments,
+      createdAt: createdAt,
+      description: description,
+      location: location,
+      referenceNumber: referenceNumber,
+      reportID: reportID,
+      resolvedAt: r.resolvedAt,
+      status: r.status,
+      emergencyType: emergencyType,
+      reportType: reportType,
+      userID: userID,
+      victims: victims,
+      guidanceAnswers: guidanceAnswers,
+      assignedTo: r.assignedTo,
+      assignedResponderName: r.assignedResponderName,
+      assignedPartnerID: r.assignedPartnerID,
+      assignedPartnerName: r.assignedPartnerName,
+      dispatchedAt: r.dispatchedAt,
+      arrivedAt: r.arrivedAt,
+      policeConcernType: policeConcernType,
+      fireType: fireType,
+      priority: priority,
+      contactNumber: contactNumber,
+      reporterName: reporterName,
+      source: source,
+      landmark: landmark,
+      isPrank: isPrank,
+      prankFlaggedAt: prankFlaggedAt,
+      serviceID: serviceID,
+      routingStatus: routingStatus,
+      secondaryServices: secondaryServices,
+      locationDescription: locationDescription,
+      response: r,
+      overallStatus: overallStatus ?? status,
+      publishedServiceStatuses: publishedServiceStatuses,
+    );
+  }
+
+  /// The responses that no station could be found for (Super Admin).
+  List<ResponseModel> get unroutedResponses =>
+      allResponses.where((r) => r.isUnrouted).toList();
+
+  /// Super Admin view: this report with all of its [responses] attached.
+  /// The report keeps its own derived [status] and [resolvedAt] (the headline
+  /// over every service), while responder, agency and the dispatch/arrival
+  /// times come from the PRIMARY service's response so the global table,
+  /// search and map keep working. [stationNames] maps station id -> name.
+  ReportModel withResponses(
+    List<ResponseModel> responses, {
+    Map<String, String> stationNames = const {},
+  }) {
+    if (responses.isEmpty) return this;
+
+    final sorted = [...responses]..sort((a, b) {
+        if (a.isPrimary != b.isPrimary) return a.isPrimary ? -1 : 1;
+        return a.serviceType.name.compareTo(b.serviceType.name);
+      });
+    final primary = sorted.first;
+
+    return copyWith(
+      allResponses: sorted,
+      assignedAgencyID: primary.serviceID,
+      assignedAgencyName: stationNames[primary.serviceID] ?? '',
+      assignedTo: primary.assignedTo,
+      assignedResponderName: primary.assignedResponderName,
+      assignedPartnerID: primary.assignedPartnerID,
+      assignedPartnerName: primary.assignedPartnerName,
+      dispatchedAt: primary.dispatchedAt,
+      arrivedAt: primary.arrivedAt,
+    );
+  }
+
+  /// Every service involved: the primary incident type plus the secondary ones.
+  List<EmergencyType> get involvedServices => [emergencyType, ...secondaryServices];
+
+  /// Every service's progress on this incident, primary first: the published
+  /// summaries, with this station's own live [response] taking precedence.
+  List<ServiceStatusSummary> get serviceStatusEntries =>
+      ServiceStatusSummary.merge(
+        primary: emergencyType,
+        secondary: secondaryServices,
+        published: publishedServiceStatuses,
+        own: response,
+      );
+
+  /// What to show for the handling agency: its name, else the raw ID (reports
+  /// dispatched before names were stored), else empty.
+  String get assignedAgencyLabel =>
+      assignedAgencyName.isNotEmpty ? assignedAgencyName : assignedAgencyID;
+
+  /// A responder is assigned and the incident is still live (dispatched or
+  /// on scene): the only time a live position and ETA are worth showing.
+  /// Gates the "Track Responder" actions in the table and detail dialog.
+  bool get isResponderTrackable =>
+      assignedTo.isNotEmpty &&
+      (status == ReportStatus.dispatched || status == ReportStatus.onScene);
+
+  factory ReportModel.fromMap(Map<String, dynamic> map, String documentId) {
+    final guidanceAnswersData = map['guidanceAnswers'];
+
+    return ReportModel(
+      additionalInformation: map['additionalInformation'] as String? ?? '',
+      assignedAgencyID: map['assignedAgencyID'] as String? ?? '',
+      assignedAgencyName: map['assignedAgencyName'] as String? ?? '',
+      attachments: List<dynamic>.from(map['attachments'] ?? const []),
+      // createdAt is a server timestamp on ingested reports, and it reads as
+      // null in the local snapshot that fires before the server confirms the
+      // write. Fall back to now() so that snapshot doesn't throw.
+      createdAt: (map['createdAt'] as Timestamp?)?.toDate() ?? AppClock.now(),
+      description: map['description'] as String? ?? '',
+      location: map['location'] as GeoPoint,
+      referenceNumber: map['referenceNumber'] as String? ?? '',
+      reportID: map['reportID'] as String? ?? documentId,
+      resolvedAt: (map['resolvedAt'] as Timestamp?)?.toDate(),
+      status: _reportStatusFromString(map['status'] as String?),
+      emergencyType: _emergencyTypeFromString(map['incidentType'] as String?),
+      reportType: _reportTypeFromString(map['reportType'] as String?),
+      userID: map['userID'] as String? ?? '',
+      victims: List<dynamic>.from(map['victims'] ?? const []),
+      guidanceAnswers: guidanceAnswersData is List
+          ? guidanceAnswersData
+                .whereType<Map>()
+                .map((item) => GuidanceAnswerModel.fromMap(Map<String, dynamic>.from(item)))
+                .toList()
+          : const [],
+      // Falls back to the legacy 'responderID' field for documents written
+      // before this rename. New writes (see toMap) only ever set
+      // 'assignedTo' — anything outside this app still reading
+      // 'responderID' directly won't see future assignments.
+      assignedTo: (map['assignedTo'] as String?) ??
+          (map['responderID'] as String?) ??
+          '',
+      assignedResponderName: map['assignedResponderName'] as String? ?? '',
+      assignedPartnerID: map['assignedPartnerID'] as String? ?? '',
+      assignedPartnerName: map['assignedPartnerName'] as String? ?? '',
+      dispatchedAt: (map['dispatchedAt'] as Timestamp?)?.toDate(),
+      arrivedAt: (map['arrivedAt'] as Timestamp?)?.toDate(),
+      policeConcernType: _policeConcernTypeFromString(map['policeConcernType'] as String?),
+      fireType: FireTypeEnum.tryParse(map['fireType'] as String?),
+      priority: _reportPriorityFromString(map['priority'] as String?),
+      contactNumber: map['contactNumber'] as String? ?? '',
+      reporterName: map['reporterName'] as String? ?? '',
+      source: map['source'] as String? ?? '',
+      landmark: map['landmark'] as String? ?? '',
+      isPrank: map['isPrank'] == true,
+      prankFlaggedAt: (map['prankFlaggedAt'] as Timestamp?)?.toDate(),
+      serviceID: map['serviceID'] as String? ?? '',
+      routingStatus: map['routingStatus'] as String? ?? '',
+      secondaryServices: [
+        for (final s in (map['secondaryServices'] as List<dynamic>? ?? const []))
+          if (tryParseEmergencyType(s as String?) case final type?) type,
+      ],
+      locationDescription: map['locationDescription'] as String? ?? '',
+      publishedServiceStatuses:
+          ServiceStatusSummary.parseAll(map['serviceStatuses']),
+    );
+  }
+
+  /// Used by updateReport(). Deliberately leaves out everything that firestore
+  /// rules reserve for other writers, because a stale or newly-added key makes
+  /// the whole update fail:
+  ///  - per-service fields (status, resolvedAt, assignedTo, dispatchedAt,
+  ///    arrivedAt, notes, attachments) live on `responses` and `status` /
+  ///    `resolvedAt` are derived by a Cloud Function;
+  ///  - routing fields (serviceID, routingStatus) are server-owned.
+  Map<String, dynamic> toMap() {
+    return {
+      'additionalInformation': additionalInformation,
+      'attachments': attachments,
+      'createdAt': Timestamp.fromDate(createdAt),
+      'description': description,
+      'location': location,
+      'referenceNumber': referenceNumber,
+      'reportID': reportID,
+      'incidentType': emergencyType.name,
+      'reportType': reportType.wireValue,
+      'userID': userID,
+      'victims': victims,
+      'guidanceAnswers': guidanceAnswers.map((answer) => answer.toMap()).toList(),
+      'policeConcernType': policeConcernType?.name,
+      'fireType': fireType?.name,
+      'priority': priority.name,
+      'contactNumber': contactNumber,
+      'reporterName': reporterName,
+      'source': source,
+      if (landmark.isNotEmpty) 'landmark': landmark,
+    };
+  }
+
+  /// The document written by Log SMS Report: the shared incident only, plus
+  /// the extras the web app needs ([landmark], and [contactNumber] /
+  /// [reporterName] so a guest reporter still shows up). [serviceID] is the
+  /// dispatcher's own station: the onReportCreated function keeps it for the
+  /// primary response instead of re-routing. Per-service fields (assignedTo,
+  /// notes, attachments, resolvedAt) are NOT written; they live on `responses`.
+  /// createdAt is replaced by a server timestamp in the repository.
+  Map<String, dynamic> toSmsMap() {
+    return {
+      'createdAt': Timestamp.fromDate(createdAt),
+      'guidanceAnswers': guidanceAnswers.map((a) => a.toMap()).toList(),
+      'incidentType': emergencyType.name,
+      'location': location,
+      'policeConcernType': policeConcernType?.name,
+      'fireType': fireType?.name,
+      'priority': priority.name,
+      'referenceNumber': referenceNumber,
+      'reportID': reportID,
+      'reportType': ReportType.sms.wireValue,
+      'status': status.name,
+      'userID': userID,
+      'serviceID': serviceID,
+      'secondaryServices': secondaryServices.map((s) => s.name).toList(),
+      'landmark': landmark,
+      'contactNumber': contactNumber,
+      'reporterName': reporterName,
+      'isPrank': false,
+    };
+  }
+
+  ReportModel copyWith({
+    String? additionalInformation,
+    String? assignedAgencyID,
+    String? assignedAgencyName,
+    List<dynamic>? attachments,
+    DateTime? createdAt,
+    String? description,
+    GeoPoint? location,
+    String? referenceNumber,
+    String? reportID,
+    DateTime? resolvedAt,
+    ReportStatus? status,
+    EmergencyType? emergencyType,
+    ReportType? reportType,
+    String? userID,
+    List<dynamic>? victims,
+    List<GuidanceAnswerModel>? guidanceAnswers,
+    String? assignedTo,
+    String? assignedResponderName,
+    String? assignedPartnerID,
+    String? assignedPartnerName,
+    DateTime? dispatchedAt,
+    DateTime? arrivedAt,
+    PoliceConcernTypeEnum? policeConcernType,
+    FireTypeEnum? fireType,
+    ReportPriorityEnum? priority,
+    String? contactNumber,
+    String? reporterName,
+    String? source,
+    String? landmark,
+    bool? isPrank,
+    DateTime? prankFlaggedAt,
+    String? serviceID,
+    String? routingStatus,
+    List<EmergencyType>? secondaryServices,
+    String? locationDescription,
+    ResponseModel? response,
+    List<ResponseModel>? allResponses,
+    ReportStatus? overallStatus,
+    List<ServiceStatusSummary>? publishedServiceStatuses,
+  }) {
+    return ReportModel(
+      additionalInformation: additionalInformation ?? this.additionalInformation,
+      assignedAgencyID: assignedAgencyID ?? this.assignedAgencyID,
+      assignedAgencyName: assignedAgencyName ?? this.assignedAgencyName,
+      attachments: attachments ?? this.attachments,
+      createdAt: createdAt ?? this.createdAt,
+      description: description ?? this.description,
+      location: location ?? this.location,
+      referenceNumber: referenceNumber ?? this.referenceNumber,
+      reportID: reportID ?? this.reportID,
+      resolvedAt: resolvedAt ?? this.resolvedAt,
+      status: status ?? this.status,
+      emergencyType: emergencyType ?? this.emergencyType,
+      reportType: reportType ?? this.reportType,
+      userID: userID ?? this.userID,
+      victims: victims ?? this.victims,
+      guidanceAnswers: guidanceAnswers ?? this.guidanceAnswers,
+      assignedTo: assignedTo ?? this.assignedTo,
+      assignedResponderName: assignedResponderName ?? this.assignedResponderName,
+      assignedPartnerID: assignedPartnerID ?? this.assignedPartnerID,
+      assignedPartnerName: assignedPartnerName ?? this.assignedPartnerName,
+      dispatchedAt: dispatchedAt ?? this.dispatchedAt,
+      arrivedAt: arrivedAt ?? this.arrivedAt,
+      policeConcernType: policeConcernType ?? this.policeConcernType,
+      fireType: fireType ?? this.fireType,
+      priority: priority ?? this.priority,
+      contactNumber: contactNumber ?? this.contactNumber,
+      reporterName: reporterName ?? this.reporterName,
+      source: source ?? this.source,
+      landmark: landmark ?? this.landmark,
+      isPrank: isPrank ?? this.isPrank,
+      prankFlaggedAt: prankFlaggedAt ?? this.prankFlaggedAt,
+      serviceID: serviceID ?? this.serviceID,
+      routingStatus: routingStatus ?? this.routingStatus,
+      secondaryServices: secondaryServices ?? this.secondaryServices,
+      locationDescription: locationDescription ?? this.locationDescription,
+      response: response ?? this.response,
+      allResponses: allResponses ?? this.allResponses,
+      overallStatus: overallStatus ?? this.overallStatus,
+      publishedServiceStatuses:
+          publishedServiceStatuses ?? this.publishedServiceStatuses,
+    );
+  }
+
+  static EmergencyType _emergencyTypeFromString(String? value) {
+    switch (value) {
+      case 'medical': return EmergencyType.medical;
+      case 'fire': return EmergencyType.fire;
+      case 'police': return EmergencyType.police;
+      default: return EmergencyType.medical;
+    }
+  }
+
+  static ReportType _reportTypeFromString(String? value) =>
+      parseReportType(value);
+
+  static ReportStatus _reportStatusFromString(String? value) =>
+      parseReportStatus(value);
+
+  static PoliceConcernTypeEnum? _policeConcernTypeFromString(String? value) {
+    if (value == null) return null;
+    return PoliceConcernTypeEnum.values.firstWhere(
+      (type) => type.name == value,
+      orElse: () => PoliceConcernTypeEnum.other,
+    );
+  }
+
+  static ReportPriorityEnum _reportPriorityFromString(String? value) {
+    switch (value?.trim().toLowerCase()) {
+      case 'low': return ReportPriorityEnum.low;
+      case 'medium': return ReportPriorityEnum.medium;
+      case 'high': return ReportPriorityEnum.high;
+      case 'critical': return ReportPriorityEnum.critical;
+      default: return ReportPriorityEnum.medium;
+    }
+  }
+}

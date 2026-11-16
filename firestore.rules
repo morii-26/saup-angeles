@@ -1,0 +1,1023 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------
+
+    // A Super Admin is a signed-in user whose superAdmins/{uid} document has
+    // role == 'superAdmin'. Those documents can only be created from the
+    // Firebase console or the Admin SDK (see the superAdmins rule below).
+    //
+    // CHANGED [security]: until a new Super Admin replaces the password that
+    // was emailed to them (mustChangePassword, cleared by the
+    // changeSuperAdminPassword Cloud Function), they have no data access at
+    // all. The app shows only the change-password screen, and this rule makes
+    // that true even for someone who bypasses the app. Documents without the
+    // field (the Super Admins that exist today) are unaffected.
+    function isSuperAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/superAdmins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/superAdmins/$(request.auth.uid))
+          .data.get('role', '') == 'superAdmin' &&
+        get(/databases/$(database)/documents/superAdmins/$(request.auth.uid))
+          .data.get('mustChangePassword', false) != true;
+    }
+
+    // The one legitimate way an owner may touch verification fields:
+    // a rejected user (who is still allowed to resubmit and is under the
+    // attempt cap) flips their account back to pending, bumping the
+    // counter by exactly one and clearing the old rejection details.
+    function isResubmission(uid) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return request.auth != null && request.auth.uid == uid
+        && before.get('verificationStatus', '') == 'rejected'
+        && before.get('canResubmit', true) == true
+        && before.get('resubmissionCount', 0) < 3
+        && after.verificationStatus == 'pending'
+        && after.get('canResubmit', true) == true
+        && after.get('resubmissionCount', 0) == before.get('resubmissionCount', 0) + 1
+        && !after.keys().hasAny(['rejectionCode', 'rejectionReason',
+                                 'reviewedAt', 'reviewedBy',
+                                 'verifiedAt', 'verifiedBy',
+                                 'rejectedAt', 'rejectedBy']);
+    }
+
+    function isDispatcher() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/dispatcher/$(request.auth.uid));
+    }
+
+    function dispatcherServiceID() {
+      return get(/databases/$(database)/documents/dispatcher/$(request.auth.uid))
+        .data.get('serviceID', '');
+    }
+
+    function dispatcherDepartment() {
+      return get(/databases/$(database)/documents/dispatcher/$(request.auth.uid))
+        .data.get('department', '');
+    }
+
+    // [teams] [vehicles] A team or a vehicle belongs to one department and one
+    // station (same two fields on both). A dispatcher may only create, change
+    // or delete the ones in their own department and station.
+    function teamInMyScope(team) {
+      return team.get('department', '') == dispatcherDepartment()
+        && team.get('serviceID', '') == dispatcherServiceID();
+    }
+
+    // [schedule] A shift or shift exception belongs to a team or a responder.
+    // Besides being in the dispatcher's own department and station itself,
+    // its owner must be too (same two fields on teams and responders).
+    function scheduleOwnerInMyScope(entry) {
+      return entry.ownerType == 'team'
+        ? teamInMyScope(get(/databases/$(database)/documents/teams/$(entry.ownerID)).data)
+        : teamInMyScope(get(/databases/$(database)/documents/responders/$(entry.ownerID)).data);
+    }
+
+    function validShift(shift) {
+      return shift.ownerType in ['team', 'responder']
+        && shift.ownerID is string && shift.ownerID.size() > 0
+        && (shift.get('pattern', 'weekly') == 'cycle'
+          ? (shift.cycleLengthDays is int
+              && shift.cycleLengthDays >= 2 && shift.cycleLengthDays <= 31
+              && shift.cycleWorkDays is list && shift.cycleWorkDays.size() >= 1
+              && shift.cycleStartDate is string && shift.cycleStartDate.size() == 10)
+          : (shift.daysOfWeek is list
+              && shift.daysOfWeek.size() >= 1 && shift.daysOfWeek.size() <= 7))
+        && shift.startTime is string && shift.startTime.size() == 5
+        && shift.endTime is string && shift.endTime.size() == 5;
+    }
+
+    function validShiftException(entry) {
+      return entry.ownerType in ['team', 'responder']
+        && entry.ownerID is string && entry.ownerID.size() > 0
+        && entry.type in ['leave', 'swap', 'extra', 'overtime']
+        && entry.date is string && entry.date.size() == 10;
+    }
+
+    // [responses] A dispatcher may read a report if THEIR station has a
+    // response on it (this is how secondary services see the report, since
+    // reports.serviceID only holds the primary station).
+    function dispatcherHasResponse(reportId) {
+      let station = dispatcherServiceID();
+      let type = get(/databases/$(database)/documents/emergencyServices/$(station))
+        .data.get('type', '');
+      let p = /databases/$(database)/documents/responses/$(reportId + '_' + type);
+      return station != '' && exists(p) && get(p).data.get('serviceID', '') == station;
+    }
+
+    // Written only by Cloud Functions (the Admin SDK bypasses rules).
+    function consentFieldsUntouched() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['consentStatus', 'consentLastSentAt', 'consentSendCount', 'consentPurposes']);
+    }
+
+    // NEW: ID number fields are server-owned. idNumberHash / idNumberLast4 are
+    // written by the registerIdNumber Cloud Function, and the old plaintext
+    // idNumber is removed by the cleanup script (both use the Admin SDK, which
+    // bypasses rules). Clients can never write any of them.
+    function idFields() {
+      return ['idNumber', 'idNumberHash', 'idNumberLast4'];
+    }
+
+    function idFieldsUntouched() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(idFields());
+    }
+
+    // Once the consent flow has started, the owner can't change the birth date
+    // or the guardian details.
+    function minorFieldsFrozen() {
+      return resource.data.get('consentStatus', '') == ''
+        || !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['birthDate', 'guardianName', 'guardianRelationship', 'guardianContact']);
+    }
+
+    function medicalFieldsAllowed() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+          .hasAny(['bloodType','height','weight','isVaccinated','vaccineType','vaccineDate'])
+        || resource.data.get('consentStatus', '') in ['', 'approved'];
+    }
+
+    // True while the signed-in citizen's account is locked because of prank
+    // reports. Set ONLY by the setReportPrankFlag Cloud Function (Admin SDK);
+    // clients can never write these fields (see the `users` rule below).
+    // Locked = reporting banned (4+ pranks), suspended (reportingSuspendedUntil,
+    // ms since epoch, still in the future), or locked by the old rule.
+    function isPrankBanned() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (
+          get(/databases/$(database)/documents/users/$(request.auth.uid))
+            .data.get('deactivationReason', '') == 'prank_reports'
+          || get(/databases/$(database)/documents/users/$(request.auth.uid))
+            .data.get('reportingBanned', false) == true
+          || (
+            get(/databases/$(database)/documents/users/$(request.auth.uid))
+              .data.get('reportingSuspendedUntil', null) is number
+            && get(/databases/$(database)/documents/users/$(request.auth.uid))
+              .data.get('reportingSuspendedUntil', 0) > request.time.toMillis()
+          )
+        );
+    }
+
+    // Fields only the setReportPrankFlag Cloud Function may write on `users`.
+    // CHANGED (prank appeals): added prankStrikeResetAt. It is stamped by a
+    // Super Admin's "Lift lock" (see the prank-appeals branch of the `users`
+    // update rule), and only flags made after it count as strikes.
+    function prankUserFields() {
+      return ['deactivationReason', 'prankStrikeCount', 'prankStrikes',
+              'reportingBanned', 'reportingSuspendedUntil',
+              'prankWarningAt', 'prankWarningMessage',
+              'prankStrikeResetAt'];
+    }
+
+    // NEW (medical sharing): who a new report may claim to be from. The
+    // getReporterMedicalInfo Cloud Function trusts `userID` and
+    // `reportedForSelf`, so:
+    //  - a citizen can only file as themselves;
+    //  - a dispatcher logging an SMS report (or a Super Admin) files on behalf
+    //    of a caller, so such a report can never claim reportedForSelf;
+    //  - reportedForSelf, when present, must be a boolean.
+    function reportCreateOwnerValid() {
+      let d = request.resource.data;
+      return d.get('reportedForSelf', false) is bool
+        && (
+          d.get('userID', '') == request.auth.uid
+          || ((isDispatcher() || isSuperAdmin())
+              && d.get('reportedForSelf', false) == false)
+        );
+    }
+
+    // Assumes responder docs are keyed by auth uid (responders/{uid}), which
+    // is how the app looks them up.
+    function isResponder() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/responders/$(request.auth.uid));
+    }
+
+    // [responses] True if the signed-in responder is assigned to THEIR
+    // service's response on this report. The response id is deterministic
+    // ({reportID}_{serviceType}), so no query is needed. Used to let a
+    // responder read the shared incident.
+    function myResponseExists(reportId) {
+      let r = get(/databases/$(database)/documents/responders/$(request.auth.uid)).data;
+      let p = /databases/$(database)/documents/responses/$(reportId + '_' + r.get('department', ''));
+      return exists(p) && (
+           get(p).data.get('assignedTo', '') == request.auth.uid
+        // [vehicle co-dispatch] sent with the primary as vehicle crew.
+        || request.auth.uid in get(p).data.get('coResponderIDs', [])
+      );
+    }
+
+    // [responses] Fields that now live on `responses`, or are derived by the
+    // onResponseWritten Cloud Function. Clients can no longer write them on a
+    // report (the Admin SDK still can).
+    function responseOwnedReportFields() {
+      return ['status', 'resolvedAt', 'assignedTo', 'assignedResponderName',
+              'assignedPartnerID', 'assignedPartnerName',
+              // [vehicle co-dispatch] lives on `responses` only.
+              'assignedVehicleID', 'assignedVehicleName',
+              'assignedVehiclePlate', 'coResponderIDs', 'coResponders',
+              'acceptedAt', 'dispatchedAt',
+              'arrivedAt', 'etaSeconds', 'etaDistanceMeters',
+              'responderNotes', 'responderAttachments',
+              // NEW [dispatch notes]: lives on `responses` only.
+              'dispatchNotes',
+              // NEW: copied from each response by the syncServiceStatuses
+              // Cloud Function, so every involved dispatcher can see the
+              // other services' status without reading their responses.
+              'serviceStatuses'];
+    }
+
+    // [responses] A responder may only move their response forward one step.
+    function validResponderStatusStep() {
+      let before = resource.data.get('status', '');
+      let after = request.resource.data.get('status', '');
+      return (before == 'accepted' && after == 'dispatched')
+          || (before == 'dispatched' && after == 'onScene')
+          || (before == 'onScene' && after == 'resolved');
+    }
+
+    // [responses] Notes: append one, or edit / delete ONE of the caller's own
+    // notes (only while the response isn't resolved). Others' notes are never touched.
+    function notesChangeAllowed() {
+      let before = resource.data.get('responderNotes', []);
+      let after = request.resource.data.get('responderNotes', []);
+      let me = request.auth.uid;
+      let open = resource.data.get('status', '') != 'resolved';
+      let gone = before.removeAll(after);   // entries that disappeared / changed
+      let added = after.removeAll(before);  // entries that are new / changed
+      return before == after
+        // append
+        || (after.size() == before.size() + 1
+            && after.hasAll(before)
+            && after[before.size()].authorID == me)
+        // delete one of mine
+        || (open
+            && after.size() == before.size() - 1
+            && before.hasAll(after)
+            && gone.size() == 1
+            && gone[0].authorID == me)
+        // edit one of mine: same author, name and createdAt, new text/editedAt
+        || (open
+            && after.size() == before.size()
+            && gone.size() == 1
+            && added.size() == 1
+            && gone[0].authorID == me
+            && added[0].authorID == me
+            && added[0].authorName == gone[0].authorName
+            && added[0].createdAt == gone[0].createdAt
+            && added[0].keys().hasOnly(['text', 'authorID', 'authorName',
+                                        'createdAt', 'editedAt']));
+    }
+
+    // NEW [dispatch notes]: responses.dispatchNotes holds the dispatcher's
+    // instructions for the responder. Append-only: the list is unchanged, or
+    // exactly ONE entry is added at the end, signed with the caller's own uid,
+    // with non-empty text of at most 500 characters. Existing entries can never
+    // be edited or removed, and the responder (who may only touch
+    // responderNotes) cannot write this field at all.
+    function dispatchNotesAppendOnly() {
+      let before = resource.data.get('dispatchNotes', []);
+      let after = request.resource.data.get('dispatchNotes', []);
+      return before == after
+        || (after.size() == before.size() + 1
+            && after.hasAll(before)
+            && after[before.size()].authorID == request.auth.uid
+            && after[before.size()].text is string
+            && after[before.size()].text.size() > 0
+            && after[before.size()].text.size() <= 500);
+    }
+
+    // NEW [dispatcher notes any time]: a write that changes ONLY dispatchNotes
+    // (a note added after the assignment, from the report dialog) is allowed
+    // while the response is open (pending, accepted, dispatched, onScene), and
+    // refused once it is resolved. Writes that also change assignment fields
+    // are governed by the rest of the dispatcher rule, as before.
+    function dispatchNotesOnlyWhileOpen() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['dispatchNotes'])
+          || resource.data.get('status', '') != 'resolved';
+    }
+
+    // [responses] Attachments: append, or remove ONE the caller uploaded
+    // (only while the response isn't resolved). Never edited.
+    function attachmentsChangeAllowed() {
+      let before = resource.data.get('responderAttachments', []);
+      let after = request.resource.data.get('responderAttachments', []);
+      let gone = before.removeAll(after);
+      return before == after
+        || (after.size() > before.size() && after.hasAll(before))
+        || (resource.data.get('status', '') != 'resolved'
+            && after.size() == before.size() - 1
+            && before.hasAll(after)
+            && gone.size() == 1
+            && gone[0].get('uploadedBy', '') == request.auth.uid);
+    }
+
+    // [buddy system] A partner officer is a NON-LOGIN profile in `responders`
+    // (accountType 'partner' / isDummy true), created only by the
+    // createPartnerOfficer Cloud Function and used only to pair with a
+    // primary responder when dispatching.
+    function isPartnerProfile() {
+      return resource.data.get('accountType', '') == 'partner'
+        || resource.data.get('isDummy', false) == true;
+    }
+
+    // [buddy system] The signed-in dispatcher works at the station this
+    // partner profile belongs to (the dispatch transaction locks / frees it).
+    function ownsPartnerProfile() {
+      return isDispatcher() && dispatcherServiceID() != ''
+        && resource.data.get('serviceID', '') == dispatcherServiceID();
+    }
+
+    // ---------------------------------------------------------------------
+    // Dispatchers (unchanged from your rules)
+    // ---------------------------------------------------------------------
+
+    // A dispatcher can read all dispatcher profiles,
+    // but only change their own photoURL.
+    match /dispatcher/{uid} {
+      allow read: if request.auth != null;
+      allow update: if request.auth.uid == uid
+        && request.resource.data.diff(resource.data)
+             .affectedKeys().hasOnly(['photoURL']);
+
+      match /notifications/{id} {
+        allow read, write: if request.auth.uid == uid;
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // Super Admin dashboard
+    // ---------------------------------------------------------------------
+
+    // Read-only for the owner (used at sign-in). Nobody can write from a
+    // client. The FIRST Super Admin is created by the registerFirstSuperAdmin
+    // Cloud Function (Admin SDK) and later ones from the console. Without this
+    // rule, any signed-in user could make themselves a Super Admin.
+    // The sign-in page learns whether one exists through the
+    // getBootstrapStatus function, not by reading this collection.
+    //
+    // CHANGED [security]: the document now also carries the account's security
+    // state: backupEmail (the recovery contact, who can NOT sign in),
+    // mustChangePassword, and pendingSuccession (a handover the recovery
+    // contact scheduled; the dashboard reads it to show the cancel banner).
+    // All of it is written only by the Cloud Functions in security.js,
+    // succession.js and bootstrap.js. The owner can read their own document,
+    // which is all the dashboard needs, and still nobody can write it.
+    match /superAdmins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // NEW [security]: archive of Super Admins replaced through a handover
+    // (functions/succession.js). Server-only. Also listed in the catch-all's
+    // exclusion list at the bottom, or that rule would let any signed-in user
+    // read the archive.
+    match /superAdminHistory/{uid} {
+      allow read, write: if false;
+    }
+
+    // Audit trail (login/logout, PDF exports, SMS reports from the web and
+    // mobile apps; dispatch, priority, responder, verification and station
+    // events from Cloud Functions). Append-only.
+    //
+    // NOTE [security]: the Super Admin security events (password and recovery
+    // contact changes, handover scheduled / cancelled / completed) are written
+    // by Cloud Functions with the Admin SDK, so they need no client rule here.
+    match /audit_logs/{id} {
+      // Only Super Admins read the trail. Nobody edits or deletes it.
+      allow read: if isSuperAdmin();
+      allow update, delete: if false;
+
+      // Clients may append entries about THEMSELVES only. Cloud Functions
+      // write with the Admin SDK and bypass these rules.
+      allow create: if request.auth != null
+
+        // exact schema
+        && request.resource.data.keys().hasAll([
+             'eventId', 'action', 'category', 'actorId', 'actorType',
+             'authType', 'source', 'metadata', 'createdAt'])
+        && request.resource.data.keys().hasOnly([
+             'eventId', 'action', 'category', 'actorId', 'actorType',
+             'authType', 'source', 'targetId', 'targetType', 'metadata',
+             'createdAt', 'clientCreatedAt'])
+
+        // can't forge identity, origin or time
+        && request.resource.data.eventId == id
+        && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.source == 'client'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.metadata is map
+
+        // the claimed role must be real, and may only report its own actions
+        && (
+          (
+            request.resource.data.actorType == 'dispatcher'
+            && exists(/databases/$(database)/documents/dispatcher/$(request.auth.uid))
+            && request.resource.data.action in [
+                 'auth.dispatcher_login', 'auth.dispatcher_logout',
+                 'auth.session_revoked',
+                 'report.create_sms', 'report.export_pdf']
+          )
+          || (
+            request.resource.data.actorType == 'superAdmin'
+            && isSuperAdmin()
+            && request.resource.data.action in [
+                 'auth.super_admin_login', 'auth.super_admin_logout',
+                 'auth.session_revoked',
+                 'report.export_pdf',
+                 'user.consent_limit_reset',
+                 // NEW (prank appeals): the Super Admin's "Lift lock".
+                 'user.prank_lock_lifted']
+          )
+          || (
+            // Citizens and responders, from the mobile app. (The app sends
+            // actorType 'user' for both; the server can relabel responders.)
+            request.resource.data.actorType == 'user'
+            && request.resource.data.action in [
+                 'auth.login', 'auth.logout', 'auth.session_replaced',
+                 'auth.password_changed',
+                 'auth.password_change_failed', 'auth.phone_linked',
+                 'auth.reactivation_otp_verified',
+                 'auth.reactivation_otp_failed',
+                 'emergency.call_initiated', 'emergency.sms_fallback_launched',
+                 // CHANGED: was missing, so these were being denied.
+                 'emergency.directions_requested',
+                 'report.submit_failed',
+                 // NEW: responder location sharing.
+                 'responder.location_sharing_started',
+                 'responder.location_sharing_stopped']
+          )
+        );
+    }
+
+    // Server-only bookkeeping: `system/bootstrap` (the first-run setup lock),
+    // `system/bootstrapAttempts` (wrong setup-key counter) and
+    // `system/succession` (the one-time code a recovery contact is emailed)
+    // and `counters/*` (the sequence behind responder / dispatcher / Super
+    // Admin login codes). Cloud Functions use the Admin SDK, which bypasses
+    // rules; no client may read or write them. They must be listed here AND in
+    // the catch-all's exclusion list at the bottom, or that rule would let any
+    // signed-in user rewrite a counter and re-issue an existing login code.
+    match /system/{doc} {
+      allow read, write: if false;
+    }
+
+    // The shared app clock (see lib/services/clock and functions/app_clock.js).
+    // Rules are additive, so this allows exactly one document inside the
+    // otherwise server-only `system` collection. Dispatchers and Super
+    // Admins read it; only a Super Admin changes it, and the document can
+    // hold nothing but the clock fields.
+    function validAppClock(data) {
+      return data.keys().hasOnly(
+          ['mode', 'offsetMs', 'frozenAtMs', 'updatedAt', 'updatedBy'])
+        && data.mode in ['network', 'custom']
+        && data.offsetMs is int
+        && (data.frozenAtMs == null || data.frozenAtMs is int)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    match /system/appClock {
+      allow read: if isSuperAdmin() || isDispatcher();
+      allow create, update: if isSuperAdmin()
+        && validAppClock(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /counters/{doc} {
+      allow read, write: if false;
+    }
+
+    // Backup records (see functions/backup.js). The files themselves live in
+    // Cloud Storage; this is the list the dashboards show. Written ONLY by
+    // Cloud Functions. A Super Admin sees every backup; a dispatcher sees
+    // only their own station's backups. The query must carry both filters
+    // (scope == 'dispatcher' AND serviceID == their station) to be allowed.
+    match /backups/{id} {
+      allow read: if isSuperAdmin()
+        || (isDispatcher() && dispatcherServiceID() != ''
+            && resource.data.get('scope', '') == 'dispatcher'
+            && resource.data.get('serviceID', '') == dispatcherServiceID());
+      allow write: if false;
+    }
+
+    // Notifications for Super Admins. Written ONLY by Cloud Functions
+    // (Admin SDK bypasses rules), so no client can write or delete them.
+    match /admin_notifications/{id} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
+    }
+
+    // [stations] Same rules as the Emergency Service form
+    // (lib/utils/validators.dart), enforced where a client can't skip them.
+    //  - Station ID (the document ID): 2-10 capital letters, a hyphen and a
+    //    2-3 digit number, e.g. ACPO-04.
+    //  - Contact number: a mobile (09 + 9 digits), a landline with area code
+    //    (0 + 8-9 digits) or a 3-4 digit hotline.
+    //  - On update, a field is only checked when it CHANGES, so an older
+    //    station saved before these rules can still be deactivated or have
+    //    its location edited.
+    function stationContactOk(number) {
+      return number is string
+        && number.matches('^(09[0-9]{9}|0[2-8][0-9]{7,8}|[0-9]{3,4})$');
+    }
+
+    function stationTextOk(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    function stationFieldsOk() {
+      let d = request.resource.data;
+      return stationTextOk(d.get('name', ''), 3, 100)
+        && stationTextOk(d.get('address', ''), 5, 250)
+        && stationContactOk(d.get('contactNumber', ''));
+    }
+
+    function stationChangesOk() {
+      let d = request.resource.data;
+      let r = resource.data;
+      return (d.get('name', '') == r.get('name', '')
+              || stationTextOk(d.get('name', ''), 3, 100))
+        && (d.get('address', '') == r.get('address', '')
+              || stationTextOk(d.get('address', ''), 5, 250))
+        && (d.get('contactNumber', '') == r.get('contactNumber', '')
+              || stationContactOk(d.get('contactNumber', '')));
+    }
+
+    // Stations: anyone signed in can read; only Super Admins change them.
+    match /emergencyServices/{id} {
+      allow read: if request.auth != null;
+      allow create: if isSuperAdmin()
+        && id.matches('^[A-Z]{2,10}-[0-9]{2,3}$')
+        && stationFieldsOk();
+      allow update: if isSuperAdmin() && stationChangesOk();
+      allow delete: if false;   // deactivate (isActive) instead
+    }
+
+    // The single-device marker. The mobile app uses sessions/{uid}; the web
+    // dashboard uses sessions/{uid}_web, so one login that is both a citizen
+    // and a dispatcher / Super Admin (see functions/account_links.js) can be
+    // signed in on the phone and on the dashboard at the same time without one
+    // signing the other out. Only the owner can read or write either.
+    //
+    // NOTE [security]: changeSuperAdminPassword overwrites sessions/{uid}_web
+    // with an unknown session ID (Admin SDK), which signs every open browser
+    // of that Super Admin out at once.
+    function ownsSessionDoc(sessionDocId) {
+      return request.auth != null
+        && (request.auth.uid == sessionDocId
+            || sessionDocId == request.auth.uid + '_web');
+    }
+
+    match /sessions/{sessionDocId} {
+      allow read: if ownsSessionDoc(sessionDocId);
+      allow create, update: if ownsSessionDoc(sessionDocId)
+        && request.resource.data.keys().hasOnly(['sessionId', 'platform', 'updatedAt'])
+        && request.resource.data.sessionId is string;
+      allow delete: if false;
+    }
+
+    // Citizens / reporters.
+    match /users/{uid} {
+      // CHANGED: was `request.auth != null` (any signed-in user could read every
+      // account, including ID/selfie URLs and medical info). Now only the owner,
+      // Super Admins and dispatchers. The mobile app only reads its own document.
+      allow read: if request.auth != null
+        && (request.auth.uid == uid || isSuperAdmin() || isDispatcher());
+
+      allow create: if request.auth != null && request.auth.uid == uid
+        && !(request.resource.data.get('verificationStatus', 'pending')
+               in ['verified', 'approved', true])
+        && !request.resource.data.keys().hasAny(['verifiedAt', 'verifiedBy',
+                                          'rejectionReason', 'rejectedAt', 'rejectedBy',
+                                          'rejectionCode', 'canResubmit',
+                                          'reviewedAt', 'reviewedBy',
+                                          'consentStatus', 'consentLastSentAt',
+                                          'consentSendCount', 'consentPurposes'])
+        // prank strike data is server-owned
+        && !request.resource.data.keys().hasAny(prankUserFields())
+        // NEW: ID number fields are server-owned
+        && !request.resource.data.keys().hasAny(idFields());
+
+      allow update: if (
+          request.auth != null && request.auth.uid == uid
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['verificationStatus', 'verifiedAt', 'verifiedBy',
+                         'rejectionReason', 'rejectedAt', 'rejectedBy',
+                         'rejectionCode', 'canResubmit',
+                         'reviewedAt', 'reviewedBy',
+                         'resubmissionCount'])
+            || isResubmission(uid)
+          )
+          && consentFieldsUntouched()      // new: also applies to the resubmission path
+          && minorFieldsFrozen()           // new
+          && medicalFieldsAllowed()
+          && idFieldsUntouched()           // NEW: also applies to the resubmission path
+          // Prank strike data is server-owned, and an account locked for prank
+          // reports can't edit itself (e.g. flip isDeactivated back). Applies to
+          // the resubmission path too.
+          && !request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny(prankUserFields())
+          && resource.data.get('deactivationReason', '') != 'prank_reports'
+        ) || (
+          isSuperAdmin()
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['verificationStatus', 'verifiedAt', 'verifiedBy',
+                       'rejectionReason', 'rejectedAt', 'rejectedBy',
+                       'rejectionCode', 'canResubmit',
+                       'reviewedAt', 'reviewedBy'])
+          && (
+            !request.resource.data.diff(resource.data)
+                 .affectedKeys().hasAny(['reviewedAt'])
+            || request.resource.data.get('reviewedAt', null) == null
+            || request.resource.data.reviewedAt is int
+          )
+        ) || (
+          // Guardian Consent screen: a Super Admin resets a minor's consent email
+          // counter. Nothing else may change, and only from the limit (5) to 0.
+          isSuperAdmin()
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['consentSendCount'])
+          && request.resource.data.consentSendCount == 0
+          && resource.data.get('consentSendCount', 0) >= 5
+        ) || (
+          // NEW (prank appeals): a Super Admin may lift a prank lock and clear
+          // the strike data, and nothing else. The result must be an unlocked,
+          // active account (isDeactivated false, deactivationReason empty or
+          // deleted). Only applies while the account is actually locked for
+          // prank reports. Delete this branch if appeals go through a Cloud
+          // Function instead.
+          //
+          // CHANGED: the lift must also stamp prankStrikeResetAt with the
+          // server time (serverTimestamp() on the client). The
+          // setReportPrankFlag function counts only flags made AFTER that
+          // moment, so earlier flags stay on record but cannot re-lock the
+          // account the instant it is unlocked.
+          isSuperAdmin()
+          && (
+            resource.data.get('deactivationReason', '') == 'prank_reports'
+            || resource.data.get('reportingBanned', false) == true
+            || (resource.data.get('reportingSuspendedUntil', null) is number
+                && resource.data.get('reportingSuspendedUntil', 0)
+                     > request.time.toMillis())
+          )
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['isDeactivated', 'deactivatedAt',
+                                        'deactivationReason', 'prankStrikeCount',
+                                        'prankStrikes', 'reportingBanned',
+                                        'reportingSuspendedUntil',
+                                        'prankWarningAt', 'prankWarningMessage',
+                                        'prankStrikeResetAt'])
+          && request.resource.data.get('prankStrikeResetAt', null) == request.time
+          && request.resource.data.get('isDeactivated', false) == false
+          && request.resource.data.get('deactivationReason', '') == ''
+          && request.resource.data.get('reportingBanned', false) == false
+          && request.resource.data.get('reportingSuspendedUntil', null) == null
+        );
+
+      // CHANGED (prank): an account locked for prank reports can't delete its
+      // own document, which would erase the lock and the strike record.
+      allow delete: if request.auth != null && request.auth.uid == uid
+        && resource.data.get('deactivationReason', '') != 'prank_reports';
+
+      // new: consent records are readable by the owner or a Super Admin, never writable
+      match /consents/{id} {
+        allow read: if request.auth != null && (request.auth.uid == uid || isSuperAdmin());
+        allow write: if false;
+      }
+
+      // CHANGED: was `allow read, write: if request.auth != null` (any signed-in
+      // user could read and write any user's subcollections, e.g. verificationHistory).
+      // Reads: the owner, Super Admins, dispatchers. Writes: the owner and Super Admins.
+      match /{sub}/{subdoc=**} {
+        allow read: if request.auth != null && sub != 'consents'
+          && (request.auth.uid == uid || isSuperAdmin() || isDispatcher());
+        allow write: if request.auth != null && sub != 'consents'
+          && (request.auth.uid == uid || isSuperAdmin());
+      }
+    }
+
+    // Reports = the shared INCIDENT. [responses] Each service's part of the
+    // response (station, responder, status, timestamps, ETA, notes,
+    // attachments) lives in `responses/{reportID}_{serviceType}` instead.
+    //  - the prank flag (isPrank, prankFlaggedAt/By) is written ONLY by the
+    //    setReportPrankFlag Cloud Function, so a reporter can't un-flag their
+    //    own report;
+    //  - a citizen locked for prank reports can't file new reports even while
+    //    an old ID token is still valid. Dispatchers and Super Admins have no
+    //    `users` document, so SMS report logging is unaffected;
+    //  - [responses] status/resolvedAt are derived by a Cloud Function and the
+    //    response fields are no longer written on the report by any client.
+    match /reports/{reportId} {
+      allow read: if request.auth != null && (
+           request.auth.uid == resource.data.get('userID', '')
+        || (isResponder() && myResponseExists(reportId))              // [responses] was: assignedTo
+        || isSuperAdmin()
+        || (isDispatcher() && dispatcherServiceID() != ''
+            && resource.data.get('serviceID', '') == dispatcherServiceID())
+        || (isDispatcher() && dispatcherHasResponse(reportId))        // [responses] secondary stations
+      );
+
+      allow create: if request.auth != null
+        && !isPrankBanned()
+        && request.resource.data.get('isPrank', false) == false
+        && !request.resource.data.keys().hasAny(['prankFlaggedAt', 'prankFlaggedBy'])
+        // NEW (medical sharing): filed as yourself; reportedForSelf is a bool
+        // and can't be claimed on a report filed on someone's behalf
+        && reportCreateOwnerValid()
+        // routing fields are server-owned; a dispatcher logging an SMS report
+        // may only put it on their own station
+        && (
+          !request.resource.data.keys().hasAny(
+             ['serviceID', 'serviceDistanceMeters', 'routingStatus', 'routedAt'])
+          || (isDispatcher()
+              && request.resource.data.get('serviceID', '') == dispatcherServiceID())
+        );
+
+      allow update: if request.auth != null
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['isPrank', 'prankFlaggedAt', 'prankFlaggedBy'])
+        // NEW (medical sharing): who filed the report, and whether it is about
+        // them, are fixed at creation. The getReporterMedicalInfo function
+        // trusts both, and `userID` also controls who can read the report.
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['userID', 'reportedForSelf'])
+        // only a Super Admin may re-route (needed for "unrouted" reports)
+        && (isSuperAdmin()
+            || !request.resource.data.diff(resource.data).affectedKeys()
+                 .hasAny(['serviceID', 'serviceDistanceMeters', 'routingStatus', 'routedAt']))
+        // [responses] status and per-service fields are written on `responses`
+        // (and derived by a Cloud Function), never on the report by a client
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(responseOwnedReportFields())
+        // [forward] which services are on an incident changes only through the
+        // forwardReport Cloud Function, which also creates the matching
+        // response. (Setting it when the report is CREATED is unaffected.)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['secondaryServices']);
+
+      allow delete: if isSuperAdmin();   // was: any signed-in user
+
+      match /{sub}/{subdoc=**} {
+        allow read, write: if request.auth != null;   // see note below
+      }
+    }
+
+    // [responses] One service's response to a report:
+    // responses/{reportID}_{serviceType}. CREATED ONLY by the onReportCreated
+    // Cloud Function (Admin SDK), so no client create rule.
+    match /responses/{responseId} {
+      // The reporter, the assigned responder, the owning station's
+      // dispatchers and Super Admins. Each of these is provable from the
+      // query's own where() (userID / assignedTo / serviceID equality).
+      allow read: if request.auth != null && (
+           request.auth.uid == resource.data.get('userID', '')
+        || resource.data.get('assignedTo', '') == request.auth.uid
+        // [vehicle co-dispatch] a crew member sent with the primary. Provable
+        // from a where('coResponderIDs', arrayContains: uid) query.
+        || request.auth.uid in resource.data.get('coResponderIDs', [])
+        || isSuperAdmin()
+        || (isDispatcher() && dispatcherServiceID() != ''
+            && resource.data.get('serviceID', '') == dispatcherServiceID())
+      );
+
+      allow create: if false;
+
+      allow update: if request.auth != null && (
+        // The assigned responder: status moves forward one step, plus their
+        // own timestamps, ETA, notes and attachments. They can't reassign.
+        (
+          resource.data.get('assignedTo', '') == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'dispatchedAt', 'arrivedAt', 'resolvedAt',
+                         'etaSeconds', 'etaDistanceMeters',
+                         'responderNotes', 'responderAttachments'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
+              || validResponderStatusStep())
+          && notesChangeAllowed()
+          && attachmentsChangeAllowed()
+        )
+        // The owning station's dispatcher: assign / reassign, confirm
+        // (accepted), reopen, or close without dispatch. No responder notes /
+        // attachments. assignedResponderName is the assignee's name, stored
+        // with assignedTo. assignedPartnerID / assignedPartnerName: the police
+        // buddy-system partner (a non-login responders/{id} profile) and their
+        // display name. NEW: dispatchNotes, the dispatcher's instructions,
+        // append-only (see dispatchNotesAppendOnly).
+        || (
+          isDispatcher() && dispatcherServiceID() != ''
+          && resource.data.get('serviceID', '') == dispatcherServiceID()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['assignedTo', 'assignedResponderName',
+                         'assignedPartnerID', 'assignedPartnerName',
+                         // [vehicle co-dispatch]
+                         'assignedVehicleID', 'assignedVehicleName',
+                         'assignedVehiclePlate', 'coResponderIDs',
+                         'coResponders',
+                         'status', 'acceptedAt', 'dispatchedAt',
+                         'arrivedAt', 'resolvedAt', 'etaSeconds', 'etaDistanceMeters',
+                         'dispatchNotes'])
+          && dispatchNotesAppendOnly()
+          && dispatchNotesOnlyWhileOpen()
+        )
+        // Super Admin: the same, plus re-routing an "unrouted" response.
+        || (
+          isSuperAdmin()
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['assignedTo', 'assignedResponderName',
+                         'assignedPartnerID', 'assignedPartnerName',
+                         'status', 'acceptedAt', 'dispatchedAt',
+                         'arrivedAt', 'resolvedAt', 'etaSeconds', 'etaDistanceMeters',
+                         'serviceID', 'serviceDistanceMeters', 'routingStatus'])
+        )
+      );
+
+      allow delete: if isSuperAdmin();   // e.g. when a report is deleted
+    }
+
+    // Responders. Behaves as before (any signed-in user may read and write,
+    // which the mobile app and the dispatch transactions rely on), with one
+    // addition for the police buddy system: partner officers.
+    //  - a client can't CREATE a partner profile (the createPartnerOfficer
+    //    function does, with the Admin SDK);
+    //  - a client can't turn an account into a partner or the reverse;
+    //  - only a dispatcher at the partner's own station (or a Super Admin)
+    //    can edit or delete a partner profile.
+    match /responders/{responderId} {
+      allow read: if request.auth != null;
+
+      // [non-loginable] A client can't create a no-login profile either: the
+      // createResponder function does (Admin SDK), so one can only exist for
+      // a station through a dispatcher the function has checked.
+      allow create: if request.auth != null
+        && request.resource.data.get('accountType', '') != 'partner'
+        && request.resource.data.get('isDummy', false) != true
+        && request.resource.data.get('canLogin', true) != false;
+
+      allow update: if request.auth != null
+        // [non-loginable] Whether a profile can sign in never changes: the
+        // Auth user is created with it (or never is).
+        && request.resource.data.get('canLogin', true)
+             == resource.data.get('canLogin', true)
+        && request.resource.data.get('accountType', '')
+             == resource.data.get('accountType', '')
+        && request.resource.data.get('isDummy', false)
+             == resource.data.get('isDummy', false)
+        && (!isPartnerProfile() || ownsPartnerProfile() || isSuperAdmin());
+
+      allow delete: if request.auth != null
+        && (!isPartnerProfile() || ownsPartnerProfile() || isSuperAdmin());
+
+      // Anything nested under a responder (e.g. live location) is unchanged.
+      match /{sub}/{subdoc=**} {
+        allow read, write: if request.auth != null;
+      }
+    }
+
+    // Vehicles (`vehicles/{vehicleID}`): a station vehicle and its crew
+    // (`responderIDs`). Same scoping as teams: any signed-in user may read
+    // (the mobile app shows a responder their vehicle); only a dispatcher of
+    // the vehicle's own department and station can create, change or delete
+    // one. Crew changes also write responders/{id}.assignedVehicleID, which
+    // the responders rule already allows.
+    match /vehicles/{vehicleId} {
+      allow read: if request.auth != null;
+
+      allow create: if isDispatcher()
+        && teamInMyScope(request.resource.data)
+        && request.resource.data.vehicleName is string
+        && request.resource.data.vehicleName.size() >= 2
+        && request.resource.data.vehicleName.size() <= 50
+        && request.resource.data.plateNumber is string
+        && request.resource.data.plateNumber.size() >= 2
+        && request.resource.data.plateNumber.size() <= 15
+        && request.resource.data.type is string
+        && request.resource.data.responderIDs is list;
+
+      allow update: if isDispatcher()
+        && teamInMyScope(resource.data)
+        && teamInMyScope(request.resource.data)
+        && request.resource.data.vehicleName is string
+        && request.resource.data.vehicleName.size() >= 2
+        && request.resource.data.vehicleName.size() <= 50
+        && request.resource.data.plateNumber is string
+        && request.resource.data.plateNumber.size() >= 2
+        && request.resource.data.plateNumber.size() <= 15
+        && request.resource.data.type is string
+        && request.resource.data.responderIDs is list;
+
+      allow delete: if (isDispatcher() && teamInMyScope(resource.data))
+        || isSuperAdmin();
+    }
+
+    // Teams (`teams/{teamID}`): groups of responders with one leader.
+    // Any signed-in user may read (the mobile app shows a responder their
+    // team); only a dispatcher of the team's own department and station can
+    // create, change or delete one. Member changes also write
+    // responders/{id}.teamID, which the responders rule above already allows.
+    match /teams/{teamId} {
+      allow read: if request.auth != null;
+
+      allow create: if isDispatcher()
+        && teamInMyScope(request.resource.data)
+        && request.resource.data.teamName is string
+        && request.resource.data.teamName.size() >= 2
+        && request.resource.data.teamName.size() <= 50
+        && request.resource.data.memberIDs is list;
+
+      allow update: if isDispatcher()
+        && teamInMyScope(resource.data)
+        && teamInMyScope(request.resource.data)
+        && request.resource.data.teamName is string
+        && request.resource.data.teamName.size() >= 2
+        && request.resource.data.teamName.size() <= 50
+        && request.resource.data.memberIDs is list;
+
+      allow delete: if (isDispatcher() && teamInMyScope(resource.data))
+        || isSuperAdmin();
+    }
+
+    // Shifts (`shifts/{shiftID}`): the weekly duty pattern of a team or a
+    // responder. Any signed-in user may read (the mobile app can show a
+    // responder their schedule, and the duty Cloud Function reads it); only a
+    // dispatcher of the shift's own department and station, for an owner in
+    // that same scope, can create, change or delete one.
+    match /shifts/{shiftId} {
+      allow read: if request.auth != null;
+
+      allow create: if isDispatcher()
+        && teamInMyScope(request.resource.data)
+        && validShift(request.resource.data)
+        && scheduleOwnerInMyScope(request.resource.data);
+
+      allow update: if isDispatcher()
+        && teamInMyScope(resource.data)
+        && teamInMyScope(request.resource.data)
+        && validShift(request.resource.data)
+        && scheduleOwnerInMyScope(request.resource.data);
+
+      allow delete: if (isDispatcher() && teamInMyScope(resource.data))
+        || isSuperAdmin();
+    }
+
+    // Shift exceptions (`shiftExceptions/{id}`): one-off changes to the
+    // weekly pattern (leave, swap, extra, overtime). Same access as shifts.
+    match /shiftExceptions/{exceptionId} {
+      allow read: if request.auth != null;
+
+      allow create: if isDispatcher()
+        && teamInMyScope(request.resource.data)
+        && validShiftException(request.resource.data)
+        && scheduleOwnerInMyScope(request.resource.data);
+
+      allow update: if isDispatcher()
+        && teamInMyScope(resource.data)
+        && teamInMyScope(request.resource.data)
+        && validShiftException(request.resource.data)
+        && scheduleOwnerInMyScope(request.resource.data);
+
+      allow delete: if (isDispatcher() && teamInMyScope(resource.data))
+        || isSuperAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Everything else stays as it is for now.
+    // The collections above are excluded here, because rules are additive:
+    // a broad "allow" would otherwise cancel every restriction above.
+    // ---------------------------------------------------------------------
+    match /{collection}/{document=**} {
+      allow read, write: if request.auth != null
+        && !(collection in [
+          'superAdmins',
+          'superAdminHistory', // [security] server-only archive of replaced Super Admins
+          'audit_logs',
+          'emergencyServices',
+          'users',
+          'sessions',
+          'admin_notifications',
+          'dispatcher',
+          'consentRequests',
+          'mail',
+          'reports',
+          'responses',   // [responses] must be listed or this rule would reopen it
+          'responders',  // [buddy system] has its own rule above
+          'teams',       // [teams] has its own rule above
+          'shifts',      // [schedule] has its own rule above
+          'shiftExceptions', // [schedule] has its own rule above
+          'vehicles',    // [vehicles] has its own rule above
+          'system',      // [bootstrap] server-only
+          'counters',    // [login codes] server-only
+          'backups'      // [backup] server-written, own rule above
+        ]);
+    }
+  }
+}
