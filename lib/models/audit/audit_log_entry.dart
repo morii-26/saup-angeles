@@ -15,6 +15,11 @@ class AuditLogEntry {
   final String? targetType;
   final Map<String, dynamic> metadata;
 
+  /// Field-by-field changes on update entries: `{field: {from, to}}` for the
+  /// fields the server tracks values for, or `{field: {changed: true}}` for
+  /// the rest. Empty for entries that carry none.
+  final Map<String, dynamic> changes;
+
   /// Server time. Null only for a not-yet-acknowledged local write.
   final DateTime? createdAt;
 
@@ -29,12 +34,14 @@ class AuditLogEntry {
     required this.targetId,
     required this.targetType,
     required this.metadata,
+    this.changes = const {},
     required this.createdAt,
   });
 
   factory AuditLogEntry.fromMap(Map<String, dynamic> map, String documentId) {
     final created = map['createdAt'];
     final meta = map['metadata'];
+    final changed = map['changes'];
 
     return AuditLogEntry(
       eventId: (map['eventId'] as String?) ?? documentId,
@@ -47,6 +54,7 @@ class AuditLogEntry {
       targetId: map['targetId'] as String?,
       targetType: map['targetType'] as String?,
       metadata: meta is Map ? Map<String, dynamic>.from(meta) : const {},
+      changes: changed is Map ? Map<String, dynamic>.from(changed) : const {},
       createdAt: created is Timestamp ? created.toDate() : null,
     );
   }

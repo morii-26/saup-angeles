@@ -9,6 +9,7 @@ import '/utils/app_colors.dart';
 import '/utils/snackbar_helper.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
+import 'sub_leader_badge.dart';
 import 'team_leader_badge.dart';
 import 'team_name_dialog.dart';
 
@@ -153,6 +154,12 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
           )
         else
           const DialogStatusBadge(label: 'No leader', tone: DialogTone.neutral),
+        if (team.hasSubLeader)
+          const DialogStatusBadge(
+            label: 'Has a sub leader',
+            tone: DialogTone.info,
+            icon: Icons.shield_outlined,
+          ),
       ],
       actions: [
         DialogButton.quiet(
@@ -183,7 +190,9 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
             title: 'Members',
             icon: Icons.people_outline,
             description: 'Only a responder marked as Team Leader (in their '
-                'profile) can be named the leader.',
+                'profile) can be named the leader. The sub leader is any '
+                'other member; the team leader can hand them parts of a '
+                'case from the mobile app.',
             child: team.memberIDs.isEmpty
                 ? const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
@@ -293,8 +302,11 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
   ) {
     final vm = ref.read(teamProvider.notifier);
     final isLeader = team.isLeader(memberId);
+    final isSubLeader = team.isSubLeader(memberId);
     final canLead =
         responder != null && responder.isTeamLeader && responder.isActive;
+    // Any active member except the leader can be the sub leader.
+    final canSub = responder != null && responder.isActive && !isLeader;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -324,6 +336,7 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
                       ),
                     ),
                     if (isLeader) const TeamLeaderBadge(compact: true),
+                    if (isSubLeader) const SubLeaderBadge(compact: true),
                   ],
                 ),
                 const SizedBox(height: 2),
@@ -369,6 +382,34 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
                         ),
                 icon: const Icon(Icons.military_tech_outlined, size: 16),
                 label: const Text('Make Leader'),
+              ),
+            ),
+          if (isSubLeader)
+            TextButton.icon(
+              onPressed: busy
+                  ? null
+                  : () => _run(
+                        () => vm.setSubLeader(team.id, null),
+                        success: 'Sub leader cleared.',
+                      ),
+              icon: const Icon(Icons.shield_outlined, size: 16),
+              label: const Text('Remove as Sub Leader'),
+            )
+          else if (!isLeader)
+            Tooltip(
+              message: canSub
+                  ? 'Make ${responder!.fullName} the sub leader'
+                  : 'Only an active member can be the sub leader.',
+              child: TextButton.icon(
+                onPressed: busy || !canSub
+                    ? null
+                    : () => _run(
+                          () => vm.setSubLeader(team.id, memberId),
+                          success: '${responder!.fullName} is now the sub '
+                              'leader of ${team.teamName}.',
+                        ),
+                icon: const Icon(Icons.shield_outlined, size: 16),
+                label: const Text('Make Sub Leader'),
               ),
             ),
           IconButton(

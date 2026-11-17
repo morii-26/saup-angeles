@@ -144,6 +144,7 @@ class FirestoreTeamRepository implements TeamRepository {
       'department': department.name,
       'serviceID': agencyId,
       'teamLeaderID': '',
+      'subLeaderID': '',
       'memberIDs': <String>[],
       'createdBy': _auth.currentUser?.uid ?? '',
       'createdAt': FieldValue.serverTimestamp(),
@@ -248,9 +249,11 @@ class FirestoreTeamRepository implements TeamRepository {
       if (oldSnap != null && oldSnap.exists) {
         tx.update(oldSnap.reference, {
           'memberIDs': FieldValue.arrayRemove([responderId]),
-          // Leaving a team ends leading it.
+          // Leaving a team ends leading it, and ends being its sub leader.
           if (oldSnap.data()?['teamLeaderID'] == responderId)
             'teamLeaderID': '',
+          if (oldSnap.data()?['subLeaderID'] == responderId)
+            'subLeaderID': '',
           'updatedAt': FieldValue.serverTimestamp(),
         });
       }
@@ -303,6 +306,54 @@ class FirestoreTeamRepository implements TeamRepository {
 
       tx.update(teamRef, {
         'teamLeaderID': responderId ?? '',
+        // The sub leader can never be the leader: promoting the sub leader
+        // frees that seat.
+        if (responderId != null && team?['subLeaderID'] == responderId)
+          'subLeaderID': '',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  @override
+  Future<void> setSubLeader(
+    String teamId, {
+    required String? responderId,
+  }) async {
+    final teamRef = _teams.doc(teamId);
+
+    await _firestore.runTransaction((tx) async {
+      final teamSnap = await tx.get(teamRef);
+      final team = teamSnap.data();
+
+      _requireTeamInScope(team);
+
+      if (responderId != null) {
+        final members = ((team?['memberIDs'] as List?) ?? const [])
+            .whereType<String>();
+
+        // Validate on save: a member of THIS team...
+        if (!members.contains(responderId)) {
+          throw const TeamChangeException(
+            'The sub leader must be a member of this team.',
+          );
+        }
+
+        // ...who is not the team leader.
+        if (team?['teamLeaderID'] == responderId) {
+          throw const TeamChangeException(
+            'The team leader cannot also be the sub leader.',
+          );
+        }
+
+        final responder = (await tx.get(_responders.doc(responderId))).data();
+
+        _requireResponderInScope(responder, requireActive: true);
+      }
+
+      tx.update(teamRef, {
+        // Empty string = no sub leader.
+        'subLeaderID': responderId ?? '',
         'updatedAt': FieldValue.serverTimestamp(),
       });
     });

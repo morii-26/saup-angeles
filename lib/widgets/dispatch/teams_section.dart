@@ -6,6 +6,7 @@ import '/providers/dispatch_provider.dart';
 import '/providers/team_provider.dart';
 import '/utils/app_colors.dart';
 import '/widgets/common/app_dialog.dart';
+import 'sub_leader_badge.dart';
 import 'team_leader_badge.dart';
 import 'team_name_dialog.dart';
 import 'team_roster_dialog.dart';
@@ -118,6 +119,7 @@ class _TeamRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final leaderName = nameById[team.teamLeaderID];
+    final subLeaderName = nameById[team.subLeaderID];
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
@@ -168,6 +170,16 @@ class _TeamRow extends StatelessWidget {
                           color: AppColors.warning,
                         ),
                       ),
+                    if (team.hasSubLeader) ...[
+                      const SubLeaderBadge(compact: true),
+                      Text(
+                        subLeaderName ?? 'Unknown responder',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.text1,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ],

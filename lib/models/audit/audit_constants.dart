@@ -40,10 +40,12 @@ abstract final class AuditCategory {
               'password changes',
         AuditCategory.report =>
           'Filter logs by report activity such as SMS reports being created, '
-              'responders dispatched, priorities changed and PDFs exported',
+              'responders or teams assigned, team leader permission changes, '
+              'priorities changed and PDFs exported',
         AuditCategory.responder =>
           'Filter logs by responder account events such as a responder '
-              'being created',
+              'being created or a responder viewing a reporter\'s medical '
+              'information',
         AuditCategory.emergencyService =>
           'Filter logs by emergency service (station) changes such as a '
               'station being created or edited',

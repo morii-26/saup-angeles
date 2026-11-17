@@ -452,3 +452,26 @@ test("cycle: invalid cycles and unknown patterns are skipped", () => {
   // No pattern = weekly, as before cycles existed.
   assert.notEqual(shift({pattern: undefined}), null);
 });
+
+test("team member locked by the team function counts as on a case", () => {
+  // isAvailable: false with no currentReportID looks like a manual switch-off
+  // unless the caller says they are on an open team case.
+  const locked = {isActive: true, isAvailable: false, currentReportID: ""};
+
+  // Shift ends mid-case: stay on duty, nothing changes.
+  assert.equal(
+      planDutyUpdate({...locked, scheduledOnDuty: true}, false, true, true),
+      null);
+
+  // Shift starts mid-case: the lock is NOT cleared.
+  const started = planDutyUpdate(
+      {...locked, isOnDuty: false, scheduledOnDuty: false}, true, true, true);
+
+  assert.deepEqual(started.set, {isOnDuty: true});
+
+  // Without the flag the old behaviour (a stale lock is freed) is unchanged.
+  const stale = planDutyUpdate(
+      {...locked, isOnDuty: false, scheduledOnDuty: false}, true, true);
+
+  assert.deepEqual(stale.set, {isOnDuty: true, isAvailable: true});
+});

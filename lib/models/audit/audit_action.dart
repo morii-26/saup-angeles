@@ -11,7 +11,8 @@ import 'audit_constants.dart';
 ///    responseCreated, responseStatusChanged, responseAssignmentChanged,
 ///    responderCreated, userVerified, emergencyServiceCreated,
 ///    reportPrankFlagged, reportPrankUnflagged, userDeactivated,
-///    userReactivated
+///    userReactivated, responseDelegationChanged (the team leader flips a
+///    sub leader switch), responderMedicalInfoViewed
 ///  * mobile app: the first block
 enum AuditAction {
   // --- Existing mobile actions ---
@@ -151,10 +152,21 @@ enum AuditAction {
     AuditCategory.report,
     'Response status changed',
   ),
+  // Fires on a change of `assignedTo` OR of `teamID` (a team assigned, swapped
+  // or taken off). `changes` carries the before/after values.
   responseAssignmentChanged(
     'response.assignment_changed',
     AuditCategory.report,
-    'Response responder changed',
+    'Response assignment changed',
+  ),
+
+  // The team leader flipped a switch on the mobile app. `changes` holds the
+  // before/after of `subLeaderCanUpdate` / `subLeaderCanViewMedical`; the
+  // actor is the leader.
+  responseDelegationChanged(
+    'response.delegation_changed',
+    AuditCategory.report,
+    'Sub leader permission changed',
   ),
 
   // --- Responder management ---
@@ -162,6 +174,16 @@ enum AuditAction {
     'responder.created',
     AuditCategory.responder,
     'Responder created',
+  ),
+
+  // A responder opened a reporter's medical info from an assigned case
+  // (written by the getReporterMedicalInfo callable). metadata: reportID,
+  // fields, role ('teamLeader' | 'subLeader'), delegatedBy (the leader's uid,
+  // for a sub leader) and teamID.
+  responderMedicalInfoViewed(
+    'responder.medical_info_viewed',
+    AuditCategory.responder,
+    'Medical info viewed',
   ),
 
   // --- Super Admin ---

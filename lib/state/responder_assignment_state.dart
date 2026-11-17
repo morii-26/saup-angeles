@@ -15,6 +15,10 @@ class ResponderAssignmentState {
   final List<ResponderModel> partners;
   final String? selectedPartnerId;
 
+  /// Assigning a whole team instead of one responder: the team the dispatcher
+  /// picked (null = none). Mutually exclusive with [selectedResponderId].
+  final String? selectedTeamId;
+
   /// Responders already working another report who can be moved to this one.
   final List<ActiveAssignment> assignments;
 
@@ -35,6 +39,7 @@ class ResponderAssignmentState {
     this.selectedResponderId,
     this.partners = const [],
     this.selectedPartnerId,
+    this.selectedTeamId,
     this.assignments = const [],
     this.dispatchNote = '',
     this.isLoading = false,
@@ -50,6 +55,7 @@ class ResponderAssignmentState {
     Object? selectedResponderId = _noChange,
     List<ResponderModel>? partners,
     Object? selectedPartnerId = _noChange,
+    Object? selectedTeamId = _noChange,
     List<ActiveAssignment>? assignments,
     String? dispatchNote,
     bool? isLoading,
@@ -68,6 +74,9 @@ class ResponderAssignmentState {
       selectedPartnerId: identical(selectedPartnerId, _noChange)
           ? this.selectedPartnerId
           : selectedPartnerId as String?,
+      selectedTeamId: identical(selectedTeamId, _noChange)
+          ? this.selectedTeamId
+          : selectedTeamId as String?,
       assignments: assignments ?? this.assignments,
       dispatchNote: dispatchNote ?? this.dispatchNote,
       isLoading: isLoading ?? this.isLoading,

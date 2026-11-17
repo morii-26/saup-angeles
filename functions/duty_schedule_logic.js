@@ -413,15 +413,20 @@ function isScheduleManaged(data) {
  * @param {boolean} onDuty What evaluateDuty says.
  * @param {boolean} hasSchedule Whether the responder, or their team, has at
  *     least one shift.
+ * @param {boolean=} onTeamCase True when the responder is on an open case
+ *     through a team (a team member or sub leader). The onResponseAssigned
+ *     function locks them with isAvailable: false but does not set
+ *     currentReportID, so the lock alone would look like a manual switch-off.
  * @return {?{set: Object, scheduledOnDuty: ?boolean, reason: string}} The
  *     fields to write (`scheduledOnDuty` null = delete the field), or null for
  *     no change.
  */
-function planDutyUpdate(data, onDuty, hasSchedule) {
+function planDutyUpdate(data, onDuty, hasSchedule, onTeamCase = false) {
   if (!isScheduleManaged(data)) return null;
 
   const onIncident =
-    data.isAvailable === false && clean(data.currentReportID) !== "";
+    data.isAvailable === false &&
+    (clean(data.currentReportID) !== "" || onTeamCase === true);
   const last =
     typeof data.scheduledOnDuty === "boolean" ? data.scheduledOnDuty : null;
   const dutyNow = data.isOnDuty !== false;

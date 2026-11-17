@@ -35,5 +35,16 @@ abstract class TeamRepository {
 
   /// Names [responderId] the leader of the team, or clears the leader when it
   /// is null. Only a member whose Team Leader designation is on can lead.
+  ///
+  /// Naming the current sub leader as leader clears the sub leader in the same
+  /// write (the sub leader can never be the leader).
   Future<void> setTeamLeader(String teamId, {required String? responderId});
+
+  /// Names [responderId] the sub leader of the team, or clears the sub leader
+  /// when it is null (written as an empty string).
+  ///
+  /// Refused unless the responder is a member of the team and is not the
+  /// team leader. A sub leader is assigned only here: the mobile app never
+  /// writes it.
+  Future<void> setSubLeader(String teamId, {required String? responderId});
 }

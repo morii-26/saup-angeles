@@ -69,6 +69,17 @@ service cloud.firestore {
         && team.get('serviceID', '') == dispatcherServiceID();
     }
 
+    // NEW [teams]: subLeaderID is '' (or absent) = no sub leader; otherwise it
+    // must be one of memberIDs and must not be the team leader. The dashboard
+    // clears it in the same write that removes that member or makes them the
+    // leader, so those writes pass this check.
+    function validSubLeader(team) {
+      return team.get('subLeaderID', '') == ''
+        || (team.subLeaderID is string
+            && team.subLeaderID in team.memberIDs
+            && team.subLeaderID != team.get('teamLeaderID', ''));
+    }
+
     // [schedule] A shift or shift exception belongs to a team or a responder.
     // Besides being in the dispatcher's own department and station itself,
     // its owner must be too (same two fields on teams and responders).
@@ -144,8 +155,8 @@ service cloud.firestore {
     }
 
     // True while the signed-in citizen's account is locked because of prank
-    // reports. Set ONLY by the setReportPrankFlag Cloud Function (Admin SDK);
-    // clients can never write these fields (see the `users` rule below).
+    // reports. Set ONLY by the setReportPrankFlag Cloud Function; clients can
+    // never write these fields (see the `users` rule below).
     // Locked = reporting banned (4+ pranks), suspended (reportingSuspendedUntil,
     // ms since epoch, still in the future), or locked by the old rule.
     function isPrankBanned() {
@@ -200,10 +211,15 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/responders/$(request.auth.uid));
     }
 
-    // [responses] True if the signed-in responder is assigned to THEIR
-    // service's response on this report. The response id is deterministic
+    // [responses] True if the signed-in responder is on THEIR service's
+    // response to this report. The response id is deterministic
     // ({reportID}_{serviceType}), so no query is needed. Used to let a
     // responder read the shared incident.
+    //
+    // CHANGED [teams]: also true for anyone in participantIDs (the assigned
+    // responder, who is the team leader, plus the whole team, written by the
+    // onResponseAssigned Cloud Function). Before, team members could not read
+    // the report behind their own active case.
     function myResponseExists(reportId) {
       let r = get(/databases/$(database)/documents/responders/$(request.auth.uid)).data;
       let p = /databases/$(database)/documents/responses/$(reportId + '_' + r.get('department', ''));
@@ -211,7 +227,27 @@ service cloud.firestore {
            get(p).data.get('assignedTo', '') == request.auth.uid
         // [vehicle co-dispatch] sent with the primary as vehicle crew.
         || request.auth.uid in get(p).data.get('coResponderIDs', [])
+        // [teams] member of the assigned team.
+        || request.auth.uid in get(p).data.get('participantIDs', [])
       );
+    }
+
+    // NEW [teams]: on a response being read or updated (`resource`).
+    //  - isResponseParticipant: the assigned responder (the team leader when a
+    //    team was assigned) or any member of the team snapshot taken at
+    //    assignment (participantIDs).
+    //  - canDriveResponse: who may move the status forward and set the ETA:
+    //    the leader, or the sub-leader once the leader switched
+    //    subLeaderCanUpdate on. Other members are read-only for status.
+    function isResponseParticipant() {
+      return resource.data.get('assignedTo', '') == request.auth.uid
+        || request.auth.uid in resource.data.get('participantIDs', []);
+    }
+
+    function canDriveResponse() {
+      return resource.data.get('assignedTo', '') == request.auth.uid
+        || (resource.data.get('subLeaderID', '') == request.auth.uid
+            && resource.data.get('subLeaderCanUpdate', false) == true);
     }
 
     // [responses] Fields that now live on `responses`, or are derived by the
@@ -453,7 +489,15 @@ service cloud.firestore {
                  'report.submit_failed',
                  // NEW: responder location sharing.
                  'responder.location_sharing_started',
-                 'responder.location_sharing_stopped']
+                 'responder.location_sharing_stopped',
+                 // NEW: these three are sent by the app (AuditAction enum) and
+                 // were being denied. A responder signed out because their
+                 // account was deactivated; a responder auto-marked arrived by
+                 // location sharing; a citizen blocked from reporting while
+                 // restricted for prank reports.
+                 'auth.responder_deactivated',
+                 'responder.auto_arrived',
+                 'report.blocked_restricted']
           )
         );
     }
@@ -717,10 +761,14 @@ service cloud.firestore {
     //    `users` document, so SMS report logging is unaffected;
     //  - [responses] status/resolvedAt are derived by a Cloud Function and the
     //    response fields are no longer written on the report by any client.
+    //  - NEW [duplicates]: mergedInto is written only by the routing Cloud
+    //    Function when it folds a duplicate report into another one, so a
+    //    client can't hide a report (the app skips reports that carry it).
+    //    sameIncidentAs / confirmedNewIncident stay client-writable at create.
     match /reports/{reportId} {
       allow read: if request.auth != null && (
            request.auth.uid == resource.data.get('userID', '')
-        || (isResponder() && myResponseExists(reportId))              // [responses] was: assignedTo
+        || (isResponder() && myResponseExists(reportId))              // [responses] was: assignedTo; [teams] + participantIDs
         || isSuperAdmin()
         || (isDispatcher() && dispatcherServiceID() != ''
             && resource.data.get('serviceID', '') == dispatcherServiceID())
@@ -731,6 +779,8 @@ service cloud.firestore {
         && !isPrankBanned()
         && request.resource.data.get('isPrank', false) == false
         && !request.resource.data.keys().hasAny(['prankFlaggedAt', 'prankFlaggedBy'])
+        // NEW [duplicates]: server-owned
+        && !request.resource.data.keys().hasAny(['mergedInto'])
         // NEW (medical sharing): filed as yourself; reportedForSelf is a bool
         // and can't be claimed on a report filed on someone's behalf
         && reportCreateOwnerValid()
@@ -746,6 +796,9 @@ service cloud.firestore {
       allow update: if request.auth != null
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['isPrank', 'prankFlaggedAt', 'prankFlaggedBy'])
+        // NEW [duplicates]: server-owned
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['mergedInto'])
         // NEW (medical sharing): who filed the report, and whether it is about
         // them, are fixed at creation. The getReporterMedicalInfo function
         // trusts both, and `userID` also controls who can read the report.
@@ -775,6 +828,14 @@ service cloud.firestore {
     // [responses] One service's response to a report:
     // responses/{reportID}_{serviceType}. CREATED ONLY by the onReportCreated
     // Cloud Function (Admin SDK), so no client create rule.
+    //
+    // CHANGED [teams]: when the operator assigns a team, assignedTo is the team
+    // leader and teamID is the team (both written by the dashboard in one
+    // update). The onResponseAssigned Cloud Function fills participantIDs
+    // (leader + team), subLeaderID, and starts subLeaderCanUpdate /
+    // subLeaderCanViewMedical off. Those four fields are written only by Cloud
+    // Functions (and the two switches by the leader), never by a responder or
+    // the dashboard.
     match /responses/{responseId} {
       // The reporter, the assigned responder, the owning station's
       // dispatchers and Super Admins. Each of these is provable from the
@@ -785,6 +846,10 @@ service cloud.firestore {
         // [vehicle co-dispatch] a crew member sent with the primary. Provable
         // from a where('coResponderIDs', arrayContains: uid) query.
         || request.auth.uid in resource.data.get('coResponderIDs', [])
+        // NEW [teams]: any member of the assigned team. Provable from the
+        // where('participantIDs', arrayContains: uid) query the app uses for a
+        // responder's active case and history.
+        || request.auth.uid in resource.data.get('participantIDs', [])
         || isSuperAdmin()
         || (isDispatcher() && dispatcherServiceID() != ''
             && resource.data.get('serviceID', '') == dispatcherServiceID())
@@ -793,10 +858,11 @@ service cloud.firestore {
       allow create: if false;
 
       allow update: if request.auth != null && (
-        // The assigned responder: status moves forward one step, plus their
-        // own timestamps, ETA, notes and attachments. They can't reassign.
+        // The assigned responder (team leader), or the sub-leader once the
+        // leader allowed it: status moves forward one step, plus their own
+        // timestamps, ETA, notes and attachments. They can't reassign.
         (
-          resource.data.get('assignedTo', '') == request.auth.uid
+          canDriveResponse()
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['status', 'dispatchedAt', 'arrivedAt', 'resolvedAt',
                          'etaSeconds', 'etaDistanceMeters',
@@ -805,6 +871,26 @@ service cloud.firestore {
               || validResponderStatusStep())
           && notesChangeAllowed()
           && attachmentsChangeAllowed()
+        )
+        // NEW [teams]: any other team member may only add / edit / delete
+        // their own notes and attachments (the app shows these to everyone on
+        // the case). Status and ETA stay with the leader / allowed sub-leader.
+        || (
+          isResponseParticipant()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['responderNotes', 'responderAttachments'])
+          && notesChangeAllowed()
+          && attachmentsChangeAllowed()
+        )
+        // NEW [teams]: the team leader (assignedTo) flips the two per-case
+        // delegation switches for the sub-leader, and nothing else. Both must
+        // stay booleans.
+        || (
+          resource.data.get('assignedTo', '') == request.auth.uid
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['subLeaderCanUpdate', 'subLeaderCanViewMedical'])
+          && request.resource.data.get('subLeaderCanUpdate', false) is bool
+          && request.resource.data.get('subLeaderCanViewMedical', false) is bool
         )
         // The owning station's dispatcher: assign / reassign, confirm
         // (accepted), reopen, or close without dispatch. No responder notes /
@@ -819,6 +905,10 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys()
                .hasOnly(['assignedTo', 'assignedResponderName',
                          'assignedPartnerID', 'assignedPartnerName',
+                         // NEW [teams]: the assigned team (null for a single
+                         // responder). participantIDs, subLeaderID and the two
+                         // delegation switches are never written from here.
+                         'teamID',
                          // [vehicle co-dispatch]
                          'assignedVehicleID', 'assignedVehicleName',
                          'assignedVehiclePlate', 'coResponderIDs',
@@ -835,6 +925,8 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data)
                .affectedKeys().hasOnly(['assignedTo', 'assignedResponderName',
                          'assignedPartnerID', 'assignedPartnerName',
+                         // NEW [teams]
+                         'teamID',
                          'status', 'acceptedAt', 'dispatchedAt',
                          'arrivedAt', 'resolvedAt', 'etaSeconds', 'etaDistanceMeters',
                          'serviceID', 'serviceDistanceMeters', 'routingStatus'])
@@ -883,7 +975,7 @@ service cloud.firestore {
       }
     }
 
-    // Vehicles (`vehicles/{vehicleID}`): a station vehicle and its crew
+    // Vehicles (`vehicles/{vehicleId}`): a station vehicle and its crew
     // (`responderIDs`). Same scoping as teams: any signed-in user may read
     // (the mobile app shows a responder their vehicle); only a dispatcher of
     // the vehicle's own department and station can create, change or delete
@@ -919,11 +1011,14 @@ service cloud.firestore {
         || isSuperAdmin();
     }
 
-    // Teams (`teams/{teamID}`): groups of responders with one leader.
+    // Teams (`teams/{teamID}`): groups of responders with one leader and an
+    // optional sub-leader (subLeaderID, one of memberIDs, never the leader).
     // Any signed-in user may read (the mobile app shows a responder their
     // team); only a dispatcher of the team's own department and station can
-    // create, change or delete one. Member changes also write
-    // responders/{id}.teamID, which the responders rule above already allows.
+    // create, change or delete one. This collection is the only place the
+    // sub-leader is assigned; the mobile app never writes it. Member changes
+    // also write responders/{id}.teamID, which the responders rule above
+    // already allows.
     match /teams/{teamId} {
       allow read: if request.auth != null;
 
@@ -932,7 +1027,8 @@ service cloud.firestore {
         && request.resource.data.teamName is string
         && request.resource.data.teamName.size() >= 2
         && request.resource.data.teamName.size() <= 50
-        && request.resource.data.memberIDs is list;
+        && request.resource.data.memberIDs is list
+        && validSubLeader(request.resource.data);
 
       allow update: if isDispatcher()
         && teamInMyScope(resource.data)
@@ -940,7 +1036,8 @@ service cloud.firestore {
         && request.resource.data.teamName is string
         && request.resource.data.teamName.size() >= 2
         && request.resource.data.teamName.size() <= 50
-        && request.resource.data.memberIDs is list;
+        && request.resource.data.memberIDs is list
+        && validSubLeader(request.resource.data);
 
       allow delete: if (isDispatcher() && teamInMyScope(resource.data))
         || isSuperAdmin();

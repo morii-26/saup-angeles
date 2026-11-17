@@ -179,6 +179,30 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
 
     state = state.copyWith(
       selectedResponderId: responderId,
+      // One or the other: a single responder replaces a picked team.
+      selectedTeamId: null,
+      errorMessage: null,
+    );
+  }
+
+  /// Picks the team to assign (null = none). Clears any picked responder and
+  /// partner: a team is sent through its leader, on its own.
+  void selectTeam(String? teamId) {
+    state = state.copyWith(
+      selectedTeamId: teamId,
+      selectedResponderId: null,
+      selectedPartnerId: null,
+      errorMessage: null,
+    );
+  }
+
+  /// Drops both picks, e.g. when the dispatcher flips between assigning one
+  /// responder and assigning a team.
+  void clearSelection() {
+    state = state.copyWith(
+      selectedTeamId: null,
+      selectedResponderId: null,
+      selectedPartnerId: null,
       errorMessage: null,
     );
   }
@@ -220,6 +244,49 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
         dispatchNote: '',
       );
 
+    } catch (e) {
+      state = state.copyWith(
+        isSubmitting: false,
+        errorMessage: _dispatchErrorMessage(e),
+      );
+      rethrow;
+    }
+  }
+
+  /// Assigns the currently selected team to [reportId]: its leader becomes
+  /// the assignee and the team is recorded with them, in one update. Records
+  /// `state.errorMessage` and rethrows on failure, like [dispatchSelected].
+  Future<void> dispatchSelectedTeam(String reportId) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    final teamId = state.selectedTeamId;
+
+    if (teamId == null) {
+      const message = 'Select a team first.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    state = state.copyWith(isSubmitting: true, errorMessage: null);
+
+    try {
+      await repository.dispatchTeam(
+        reportId: reportId,
+        teamId: teamId,
+        dispatchNote: state.dispatchNote,
+      );
+
+      state = state.copyWith(
+        isSubmitting: false,
+        selectedTeamId: null,
+        dispatchNote: '',
+      );
     } catch (e) {
       state = state.copyWith(
         isSubmitting: false,
@@ -274,6 +341,9 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
   }
 
   String _dispatchErrorMessage(Object error) {
+    if (error is TeamUnavailableException) {
+      return '${error.message} Pick another team.';
+    }
     if (error is ResponderUnavailableException) {
       return '${error.message} Pick another responder.';
     }

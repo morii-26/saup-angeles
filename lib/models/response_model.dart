@@ -56,6 +56,20 @@ class ResponseModel {
   final String assignedPartnerID;
   final String assignedPartnerName;
 
+  /// `teams/{teamID}` when the operator assigned a whole team (then
+  /// [assignedTo] is that team's leader). '' for a single responder.
+  final String teamID;
+
+  /// Everyone on the case (the leader plus the team), the team's sub leader
+  /// and the two delegation switches the team leader controls from the
+  /// mobile app. All four are written ONLY by the `onResponseAssigned` Cloud
+  /// Function (and the leader's switches); the dashboard never writes them.
+  /// Both switches start off on every new assignment.
+  final List<String> participantIDs;
+  final String subLeaderID;
+  final bool subLeaderCanUpdate;
+  final bool subLeaderCanViewMedical;
+
   /// Responders locked to this response by a dispatch made before vehicles
   /// were removed. Nothing creates them any more; the ids are only read so a
   /// reassign can free anyone still locked.
@@ -93,6 +107,11 @@ class ResponseModel {
     this.assignedPartnerID = '',
     this.assignedPartnerName = '',
     this.coResponderIDs = const [],
+    this.teamID = '',
+    this.participantIDs = const [],
+    this.subLeaderID = '',
+    this.subLeaderCanUpdate = false,
+    this.subLeaderCanViewMedical = false,
     this.status = ReportStatus.pending,
     this.createdAt,
     this.acceptedAt,
@@ -124,6 +143,10 @@ class ResponseModel {
   static const partnerIdField = 'assignedPartnerID';
   static const partnerNameField = 'assignedPartnerName';
 
+  /// Firestore field holding the assigned team's id (null/absent = a single
+  /// responder or nobody).
+  static const teamIdField = 'teamID';
+
   /// Leftover crew fields from old dispatches (cleared on every dispatch).
   static const coResponderIdsField = 'coResponderIDs';
   static const coRespondersField = 'coResponders';
@@ -142,6 +165,10 @@ class ResponseModel {
   /// The responder id of a raw response document ('' when nobody is assigned).
   static String assigneeOf(Map<String, dynamic> data) =>
       (data[responderIdField] as String?)?.trim() ?? '';
+
+  /// The assigned team's id of a raw response document ('' when none).
+  static String teamOf(Map<String, dynamic> data) =>
+      (data[teamIdField] as String?)?.trim() ?? '';
 
   /// Document ID of a report's response for one service.
   static String idFor(String reportID, EmergencyType type) => '${reportID}_${type.name}';
@@ -163,6 +190,7 @@ class ResponseModel {
   bool get isUnrouted => routingStatus == 'unrouted';
   bool get hasResponder => assignedTo.isNotEmpty;
   bool get hasPartner => assignedPartnerID.isNotEmpty;
+  bool get hasTeam => teamID.isNotEmpty;
   bool get isOpen => status != ReportStatus.resolved;
 
   /// A responder is assigned and this service is still live (dispatched or on
@@ -200,6 +228,11 @@ class ResponseModel {
       assignedPartnerID: partnerOf(map),
       assignedPartnerName: (map[partnerNameField] as String?)?.trim() ?? '',
       coResponderIDs: coResponderIdsOf(map),
+      teamID: teamOf(map),
+      participantIDs: _list(map['participantIDs']).whereType<String>().toList(),
+      subLeaderID: (map['subLeaderID'] as String?)?.trim() ?? '',
+      subLeaderCanUpdate: map['subLeaderCanUpdate'] == true,
+      subLeaderCanViewMedical: map['subLeaderCanViewMedical'] == true,
       status: parseReportStatus(map['status'] as String?),
       createdAt: ts('createdAt'),
       acceptedAt: ts('acceptedAt'),

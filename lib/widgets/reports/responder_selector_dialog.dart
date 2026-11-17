@@ -7,6 +7,7 @@ import '/models/active_assignment.dart';
 import '/models/dispatch_note.dart';
 import '/models/report_model.dart';
 import '/providers/auth_provider.dart';
+import '/providers/dispatch_provider.dart';
 import '/providers/team_provider.dart';
 import '/repositories/responder_assignment_repository.dart';
 import '/utils/app_colors.dart';
@@ -17,6 +18,7 @@ import '/viewmodels/reports_viewmodel.dart';
 import '/viewmodels/responder_assignment_viewmodel.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
+import '/widgets/dispatch/sub_leader_badge.dart';
 import '/widgets/dispatch/team_leader_badge.dart';
 import '/widgets/reports/responder_pagination_bar.dart';
 
@@ -40,6 +42,10 @@ class _ResponderSelectorDialogState
   late final ResponderAssignmentViewModel _vm;
   final _searchController = TextEditingController();
   final _noteController = TextEditingController();
+
+  /// false = assign one responder (the original flow); true = assign a whole
+  /// team through its leader.
+  bool _teamMode = false;
 
   @override
   void initState() {
@@ -82,6 +88,33 @@ class _ResponderSelectorDialogState
     // Read before awaiting: a successful dispatch clears the selection.
     final withPartner =
         ref.read(responderAssignmentProvider).selectedPartnerId != null;
+
+    if (_teamMode) {
+      final teamName = ref
+          .read(teamsByIdProvider)[
+              ref.read(responderAssignmentProvider).selectedTeamId]
+          ?.teamName;
+
+      try {
+        await _vm.dispatchSelectedTeam(widget.report.reportID);
+
+        navigator.pop();
+        messenger.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 4),
+            content: Text(
+              '${teamName == null ? 'The team was' : 'Team $teamName was'} '
+              'assigned to ${widget.report.referenceNumber}. It appears on '
+              "the leader's phone in a moment.",
+            ),
+          ),
+        );
+      } catch (_) {
+        // Reason is in state.errorMessage, shown inline; dialog stays open.
+      }
+
+      return;
+    }
 
     try {
       await _vm.dispatchSelected(widget.report.reportID);
@@ -257,7 +290,10 @@ class _ResponderSelectorDialogState
     final state = ref.watch(responderAssignmentProvider);
     final page = ref.watch(availableRespondersPageProvider);
 
-    final canSubmit = state.selectedResponderId != null && !state.isSubmitting;
+    final canSubmit = (_teamMode
+            ? state.selectedTeamId != null
+            : state.selectedResponderId != null) &&
+        !state.isSubmitting;
 
     // Not the report being assigned (nobody is "moved" onto their own report).
     final reassignable = state.assignments
@@ -282,9 +318,12 @@ class _ResponderSelectorDialogState
         : null;
 
     return AppDialogShell(
-      title: 'Assign a Responder',
-      subtitle: 'Choose who will respond to this report. Only responders who '
-          'are available right now are shown.',
+      title: _teamMode ? 'Assign a Team' : 'Assign a Responder',
+      subtitle: _teamMode
+          ? 'Choose the team that will respond to this report. The team '
+              'leader owns the case on the mobile app.'
+          : 'Choose who will respond to this report. Only responders who '
+              'are available right now are shown.',
       referenceNumber: widget.report.referenceNumber,
       badges: [
         DialogStatusBadge(
@@ -306,7 +345,7 @@ class _ResponderSelectorDialogState
               : () => Navigator.of(context).pop(),
         ),
         DialogButton(
-          label: 'Assign Selected Responder',
+          label: _teamMode ? 'Assign Selected Team' : 'Assign Selected Responder',
           busyLabel: 'Assigning…',
           icon: Icons.check,
           busy: state.isSubmitting,
@@ -316,6 +355,41 @@ class _ResponderSelectorDialogState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment<bool>(
+                value: false,
+                icon: Icon(Icons.person_outline, size: 18),
+                label: Text('One Responder'),
+              ),
+              ButtonSegment<bool>(
+                value: true,
+                icon: Icon(Icons.groups_outlined, size: 18),
+                label: Text('Whole Team'),
+              ),
+            ],
+            selected: {_teamMode},
+            onSelectionChanged: state.isSubmitting
+                ? null
+                : (value) {
+                    _vm.clearSelection();
+                    setState(() => _teamMode = value.first);
+                  },
+          ),
+          const SizedBox(height: 14),
+          if (_teamMode) ...[
+            _buildTeamList(state),
+            const SizedBox(height: 20),
+            _buildNoteSection(state),
+            if (state.errorMessage != null) ...[
+              const SizedBox(height: 16),
+              DialogCallout(
+                tone: DialogTone.danger,
+                message: state.errorMessage!,
+              ),
+            ],
+          ] else ...[
           TextField(
             controller: _searchController,
             onChanged: _vm.setSearchQuery,
@@ -372,8 +446,144 @@ class _ResponderSelectorDialogState
               message: state.errorMessage!,
             ),
           ],
+          ],
         ],
       ),
+    );
+  }
+
+  /// "Whole Team": the dispatcher's teams. A team is sent through its leader,
+  /// so only a team with a leader who is free right now can be picked; the
+  /// others are listed greyed out with the reason. (The transaction checks
+  /// the leader again, so a stale click cannot double-assign anyone.)
+  Widget _buildTeamList(ResponderAssignmentState state) {
+    final teams = ref.watch(teamProvider.select((s) => s.teams));
+    final responders = ref.watch(dispatchProvider.select((s) => s.responders));
+    final byId = {for (final r in responders) r.id: r};
+    final freeLeaderIds = {for (final r in state.responders) r.id};
+
+    if (teams.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+        child: Center(
+          child: Text(
+            'There are no teams yet. Create one in the Responders tab, then '
+            'add members and name a leader.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 14, color: AppColors.text2),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
+      itemCount: teams.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final team = teams[index];
+        final selected = team.id == state.selectedTeamId;
+        final leader = byId[team.teamLeaderID];
+
+        String? blockedReason;
+
+        if (!team.hasLeader) {
+          blockedReason = 'No leader';
+        } else if (!freeLeaderIds.contains(team.teamLeaderID)) {
+          blockedReason = 'Leader busy or off duty';
+        }
+
+        final enabled = blockedReason == null && !state.isSubmitting;
+        final freeMembers = team.memberIDs
+            .where((id) => byId[id]?.isAvailable == true)
+            .length;
+
+        return InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: enabled ? () => _vm.selectTeam(team.id) : null,
+          child: Opacity(
+            opacity: blockedReason == null ? 1 : 0.55,
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: selected
+                    ? AppColors.brand.withAlpha(24)
+                    : AppColors.dashBg,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: selected ? AppColors.brand : AppColors.border,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: 18,
+                    color: selected ? AppColors.brand : AppColors.text3,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            Text(
+                              team.teamName,
+                              softWrap: true,
+                              style: const TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.text1,
+                              ),
+                            ),
+                            if (team.hasLeader)
+                              const TeamLeaderBadge(compact: true),
+                            if (team.hasSubLeader)
+                              const SubLeaderBadge(compact: true),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          [
+                            if (team.hasLeader)
+                              'Leader ${leader?.fullName ?? 'unknown'}',
+                            '${team.memberCount} '
+                                '${team.memberCount == 1 ? 'member' : 'members'}',
+                            '$freeMembers available',
+                          ].join(' · '),
+                          softWrap: true,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: AppColors.text2,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    blockedReason ?? 'Available',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: blockedReason == null
+                          ? AppColors.success
+                          : AppColors.warning,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 

@@ -195,6 +195,9 @@ class FirestoreResponderAssignmentRepository
 
         if (responderId.isEmpty) continue;
 
+        // A team case is not movable: the leader would leave the team behind.
+        if (ResponseModel.teamOf(data).isNotEmpty) continue;
+
         var reportId = _trimmedString(data['reportID']);
 
         if (reportId.isEmpty) {
@@ -367,6 +370,13 @@ class FirestoreResponderAssignmentRepository
           throw const ResponderUnavailableException(
             'That responder is no longer assigned to the report they were '
             'on, so they cannot be moved.',
+          );
+        }
+
+        if (ResponseModel.teamOf(fromData).isNotEmpty) {
+          throw const ReportAlreadyDispatchedException(
+            'That responder is leading a team on their current report, so '
+            'they cannot be moved on their own.',
           );
         }
 
@@ -662,7 +672,10 @@ class FirestoreResponderAssignmentRepository
               text: 'Responder reassigned to another incident.',
             ).toMap(Timestamp.fromDate(AppClock.realNow())),
           ],
-          ResponseModel.responderIdField: FieldValue.delete(),
+          // Unassigning writes null for both (the Cloud Function treats
+          // null and absent the same, but the contract says null).
+          ResponseModel.responderIdField: null,
+          ResponseModel.teamIdField: null,
           ResponseModel.responderNameField: FieldValue.delete(),
           ResponseModel.partnerIdField: FieldValue.delete(),
           ResponseModel.partnerNameField: FieldValue.delete(),
@@ -681,6 +694,9 @@ class FirestoreResponderAssignmentRepository
         // the field exactly as it was.
         if (noteText.isNotEmpty) ResponseModel.dispatchNotesField: dispatchNotes,
         ResponseModel.responderIdField: responderId,
+        // A single responder is not a team: this also takes a team off the
+        // case when the dispatcher swaps a team for one responder.
+        ResponseModel.teamIdField: null,
         ResponseModel.responderNameField:
             responderName.isEmpty ? FieldValue.delete() : responderName,
         // Written (or cleared, on a solo reassign) together with the primary.
@@ -689,6 +705,223 @@ class FirestoreResponderAssignmentRepository
         ResponseModel.partnerNameField:
             partnerLabel.isEmpty ? FieldValue.delete() : partnerLabel,
         // Clears any leftover crew from an old dispatch.
+        ResponseModel.coResponderIdsField: FieldValue.delete(),
+        ResponseModel.coRespondersField: FieldValue.delete(),
+        'status': ReportStatus.accepted.name,
+        'acceptedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  @override
+  Future<void> dispatchTeam({
+    required String reportId,
+    required String teamId,
+    String? dispatchNote,
+  }) {
+    var noteText = dispatchNote?.trim() ?? '';
+    if (noteText.length > DispatchNote.maxLength) {
+      noteText = noteText.substring(0, DispatchNote.maxLength);
+    }
+
+    final responseRef =
+        _responsesCollection.doc(ResponseModel.idFor(reportId, department));
+    final teamRef = _firestore.collection('teams').doc(teamId);
+
+    // One transaction: the response is updated ONCE with the team's leader as
+    // `assignedTo` and the team as `teamID`. Nobody's `isAvailable` is
+    // written: the onResponseAssigned Cloud Function marks the whole team
+    // busy (and frees them again, per member, when the case resolves).
+    return _firestore.runTransaction<void>((transaction) async {
+      // ---- reads (all before any write) ----
+      final responseSnap = await transaction.get(responseRef);
+      final teamSnap = await transaction.get(teamRef);
+
+      final responseData = responseSnap.data();
+      if (!responseSnap.exists || responseData == null) {
+        throw StateError('This station has no response on report $reportId.');
+      }
+
+      if (agencyId.isEmpty ||
+          _trimmedString(responseData['serviceID']) != agencyId) {
+        throw StateError('Report $reportId is routed to another station.');
+      }
+
+      final teamData = teamSnap.data();
+      if (!teamSnap.exists || teamData == null) {
+        throw const TeamUnavailableException(
+          'That team no longer exists.',
+        );
+      }
+
+      if (teamData['department'] != department.name ||
+          _trimmedString(teamData['serviceID']) != agencyId) {
+        throw const TeamUnavailableException(
+          'That team belongs to a different station.',
+        );
+      }
+
+      final members = ((teamData['memberIDs'] as List?) ?? const [])
+          .whereType<String>()
+          .toList();
+      final leaderId = _trimmedString(teamData['teamLeaderID']);
+
+      // The leader owns the case, so a team without one cannot be sent.
+      if (leaderId.isEmpty || !members.contains(leaderId)) {
+        throw const TeamUnavailableException(
+          'That team has no leader. Name a leader in the team roster first.',
+        );
+      }
+
+      final leaderSnap =
+          await transaction.get(_respondersCollection.doc(leaderId));
+
+      final status = responseData['status'] as String?;
+      final previousId = ResponseModel.assigneeOf(responseData);
+      final previousTeamId = ResponseModel.teamOf(responseData);
+
+      if (previousId == leaderId && previousTeamId == teamId) {
+        throw const ReportAlreadyDispatchedException(
+          'That team is already assigned to this report.',
+        );
+      }
+
+      const assignable = <String?>{null, 'pending', 'accepted'};
+
+      if (!assignable.contains(status)) {
+        throw const ReportAlreadyDispatchedException(
+          'This report is already dispatched, on scene or resolved, so its '
+          'responder can no longer be changed.',
+        );
+      }
+
+      // What the assignment being replaced leaves behind. Teams and members
+      // are freed by the Cloud Function; a police partner and old vehicle
+      // crew are not its business, so they are freed here (read first).
+      final previousSnap = previousId.isEmpty || previousId == leaderId
+          ? null
+          : await transaction.get(_respondersCollection.doc(previousId));
+
+      final previousPartnerId = ResponseModel.partnerOf(responseData);
+      final previousPartnerSnap = previousPartnerId.isEmpty
+          ? null
+          : await transaction.get(_respondersCollection.doc(previousPartnerId));
+
+      final staleSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
+
+      for (final id in ResponseModel.coResponderIdsOf(responseData)) {
+        if (id == leaderId || members.contains(id)) continue;
+
+        staleSnaps.add(await transaction.get(_respondersCollection.doc(id)));
+      }
+
+      // ---- checks on the leader (same posture as a single dispatch) ----
+      final leader = leaderSnap.data();
+
+      if (!leaderSnap.exists || leader == null) {
+        throw const TeamUnavailableException(
+          "That team's leader no longer exists.",
+        );
+      }
+
+      if (leader['department'] != department.name ||
+          _stationOf(leader) != agencyId) {
+        throw const TeamUnavailableException(
+          "That team's leader belongs to a different station.",
+        );
+      }
+
+      if (leader['isDummy'] == true ||
+          leader['accountType'] == ResponderModel.partnerAccountType ||
+          leader['canLogin'] == false) {
+        throw const TeamUnavailableException(
+          "That team's leader has no login, so they cannot lead a response.",
+        );
+      }
+
+      if (leader['isActive'] == false) {
+        throw const TeamUnavailableException(
+          "That team's leader account is inactive.",
+        );
+      }
+
+      if (leader[_dutyField] == false) {
+        throw const TeamUnavailableException(
+          "That team's leader is off duty.",
+        );
+      }
+
+      // Busy on another case. (The leader being on THIS report as a single
+      // responder is fine: the dispatcher is upgrading it to the full team.)
+      final alreadyHere = previousId == leaderId &&
+          leader[_currentReportField] == reportId;
+
+      if (leader[_availabilityField] == false && !alreadyHere) {
+        throw const TeamUnavailableException(
+          "That team's leader is already on another report.",
+        );
+      }
+
+      // ---- writes ----
+      // Not the leader's own isAvailable (see above). Only housekeeping for
+      // whoever the replaced assignment locked and the function doesn't know.
+      final previousData = previousSnap?.data();
+      if (previousSnap != null &&
+          previousSnap.exists &&
+          previousData != null &&
+          previousData[_currentReportField] == reportId) {
+        // The pointer only: availability is the function's job.
+        transaction.update(previousSnap.reference, {
+          _currentReportField: FieldValue.delete(),
+        });
+      }
+
+      final previousPartnerData = previousPartnerSnap?.data();
+      if (previousPartnerSnap != null &&
+          previousPartnerSnap.exists &&
+          previousPartnerData != null &&
+          previousPartnerData[_currentReportField] == reportId) {
+        transaction.update(previousPartnerSnap.reference, {
+          _availabilityField: true,
+          _currentReportField: FieldValue.delete(),
+        });
+      }
+
+      for (final snap in staleSnaps) {
+        if (snap.exists && snap.data()?[_currentReportField] == reportId) {
+          transaction.update(snap.reference, {
+            _availabilityField: true,
+            _currentReportField: FieldValue.delete(),
+          });
+        }
+      }
+
+      final leaderName = _trimmedString(leader['fullName']);
+
+      final existingNotes = responseData[ResponseModel.dispatchNotesField];
+      final dispatchNotes = <dynamic>[
+        if (existingNotes is List) ...existingNotes,
+        if (noteText.isNotEmpty)
+          DispatchNote(
+            authorID: dispatcherId,
+            authorName: dispatcherName,
+            responderID: leaderId,
+            responderName: leaderName,
+            text: noteText,
+          ).toMap(Timestamp.fromDate(AppClock.realNow())),
+      ];
+
+      // The one update: assignedTo = the team leader, teamID = the team.
+      // participantIDs, subLeaderID and the two switches are NOT written.
+      transaction.update(responseRef, {
+        if (noteText.isNotEmpty) ResponseModel.dispatchNotesField: dispatchNotes,
+        ResponseModel.responderIdField: leaderId,
+        ResponseModel.teamIdField: teamId,
+        ResponseModel.responderNameField:
+            leaderName.isEmpty ? FieldValue.delete() : leaderName,
+        // A team replaces any buddy / old crew.
+        ResponseModel.partnerIdField: FieldValue.delete(),
+        ResponseModel.partnerNameField: FieldValue.delete(),
         ResponseModel.coResponderIdsField: FieldValue.delete(),
         ResponseModel.coRespondersField: FieldValue.delete(),
         'status': ReportStatus.accepted.name,

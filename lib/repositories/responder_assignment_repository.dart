@@ -28,6 +28,19 @@ class PartnerUnavailableException implements Exception {
   String toString() => 'PartnerUnavailableException: $message';
 }
 
+/// Thrown when the chosen team can't be assigned any more: it was deleted,
+/// lost its leader, or its leader is busy, off duty or inactive.
+class TeamUnavailableException implements Exception {
+  final String message;
+
+  const TeamUnavailableException([
+    this.message = 'That team is no longer available.',
+  ]);
+
+  @override
+  String toString() => 'TeamUnavailableException: $message';
+}
+
 /// Thrown when the report already has a responder, or is already
 /// on scene / resolved, so it can't be dispatched again.
 class ReportAlreadyDispatchedException implements Exception {
@@ -115,6 +128,31 @@ abstract class ResponderAssignmentRepository {
     String? partnerId,
     String? dispatchNote,
     String? fromReportId,
+  });
+
+  /// Atomically assigns the whole team [teamId] to THIS STATION'S response on
+  /// [reportId], in ONE update of `responses/{reportID}_{serviceType}`:
+  /// `assignedTo` = the team's leader (they own the case, share location and
+  /// control the sub leader switches) and `teamID` = the team, together with
+  /// the usual `accepted` status, leader name and optional [dispatchNote].
+  ///
+  /// The dashboard writes none of `participantIDs`, `subLeaderID`,
+  /// `subLeaderCanUpdate` or `subLeaderCanViewMedical`, and no member's
+  /// `isAvailable`: the `onResponseAssigned` Cloud Function sets all of them a
+  /// moment later (and resets both delegation switches to off on every new
+  /// assignment). The team shows up on the mobile side once it has run.
+  ///
+  /// Only the leader's availability is checked here (a team can only be
+  /// assigned through its leader). A team that is already on this report, or
+  /// a report that is already dispatched, on scene or resolved, is refused.
+  ///
+  /// Throws [TeamUnavailableException] or [ReportAlreadyDispatchedException]
+  /// when the state changed underneath the caller. Other errors propagate
+  /// unwrapped.
+  Future<void> dispatchTeam({
+    required String reportId,
+    required String teamId,
+    String? dispatchNote,
   });
 
   /// Live list of this station's responders that can be moved to another

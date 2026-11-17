@@ -145,6 +145,14 @@ class TeamViewModel extends Notifier<TeamState> {
     );
   }
 
+  /// [responderId] null = clear the team's sub leader.
+  Future<String?> setSubLeader(String teamId, String? responderId) {
+    return _run(
+      (repo) => repo.setSubLeader(teamId, responderId: responderId),
+      'Could not change the sub leader. Please try again.',
+    );
+  }
+
   Future<String?> _run(
     Future<void> Function(TeamRepository repository) action,
     String failureMessage,

@@ -67,15 +67,17 @@ function push(map, key, value) {
  * @param {FirebaseFirestore.DocumentReference} ref The responder.
  * @param {boolean} onDuty What the schedule says.
  * @param {boolean} hasSchedule Whether the responder has any shift.
+ * @param {boolean=} onTeamCase Whether they are on an open case via a team.
  * @return {Promise<?string>} Why something was written, or null for no change.
  */
-async function applyPlan(db, ref, onDuty, hasSchedule) {
+async function applyPlan(db, ref, onDuty, hasSchedule, onTeamCase = false) {
   return db.runTransaction(async (tx) => {
     const snapshot = await tx.get(ref);
 
     if (!snapshot.exists) return null;
 
-    const plan = logic.planDutyUpdate(snapshot.data(), onDuty, hasSchedule);
+    const plan = logic.planDutyUpdate(
+        snapshot.data(), onDuty, hasSchedule, onTeamCase);
 
     if (!plan) return null;
 
@@ -98,12 +100,31 @@ async function applyPlan(db, ref, onDuty, hasSchedule) {
  * @return {Promise<Object>} Counts of what was looked at and changed.
  */
 async function runDutySchedule(db, nowMs) {
-  const [shiftDocs, exceptionDocs, responderDocs] = await Promise.all([
-    db.collection("shifts").get(),
-    db.collection("shiftExceptions")
-        .where("date", ">=", yesterdayKey(nowMs)).get(),
-    db.collection("responders").get(),
-  ]);
+  const [shiftDocs, exceptionDocs, responderDocs, openResponseDocs] =
+    await Promise.all([
+      db.collection("shifts").get(),
+      db.collection("shiftExceptions")
+          .where("date", ">=", yesterdayKey(nowMs)).get(),
+      db.collection("responders").get(),
+      db.collection("responses")
+          .where("status", "in", ["accepted", "dispatched", "onScene"]).get(),
+    ]);
+
+  // Everyone on an open case through a team. The onResponseAssigned function
+  // locks them (isAvailable: false) without a currentReportID, so the
+  // schedule must not mistake that lock for a manual switch-off.
+  const onTeamCase = new Set();
+
+  for (const doc of openResponseDocs.docs) {
+    const data = doc.data();
+
+    if (logic.clean(data.teamID) === "") continue;
+
+    for (const id of Array.isArray(data.participantIDs) ?
+      data.participantIDs : []) {
+      if (typeof id === "string" && id !== "") onTeamCase.add(id);
+    }
+  }
 
   // Group by owner so each responder only looks at their own and their
   // team's entries.
@@ -156,8 +177,15 @@ async function runDutySchedule(db, nowMs) {
 
     // Cheap check first: no transaction for the (many) responders whose
     // state has not changed.
-    if (logic.planDutyUpdate(data, decision.onDuty, hasSchedule)) {
-      pending.push({ref: doc.ref, onDuty: decision.onDuty, hasSchedule});
+    const teamCase = onTeamCase.has(doc.id);
+
+    if (logic.planDutyUpdate(data, decision.onDuty, hasSchedule, teamCase)) {
+      pending.push({
+        ref: doc.ref,
+        onDuty: decision.onDuty,
+        hasSchedule,
+        teamCase,
+      });
     }
   }
 
@@ -166,7 +194,8 @@ async function runDutySchedule(db, nowMs) {
   for (let i = 0; i < pending.length; i += WRITE_CHUNK) {
     const chunk = pending.slice(i, i + WRITE_CHUNK);
     const reasons = await Promise.all(
-        chunk.map((p) => applyPlan(db, p.ref, p.onDuty, p.hasSchedule)),
+        chunk.map((p) => applyPlan(
+            db, p.ref, p.onDuty, p.hasSchedule, p.teamCase)),
     );
 
     for (const reason of reasons) {

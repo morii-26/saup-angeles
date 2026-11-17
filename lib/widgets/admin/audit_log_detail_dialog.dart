@@ -34,6 +34,79 @@ Object? _yesNo(Object? value) {
   return value;
 }
 
+/// Plain-language names for the response fields the server tracks values for.
+const _fieldLabels = <String, String>{
+  'subLeaderCanUpdate': 'Sub leader can update the case',
+  'subLeaderCanViewMedical': 'Sub leader can view medical info',
+  'subLeaderID': 'Sub leader',
+  'teamID': 'Assigned team',
+  'assignedTo': 'Assigned responder (team leader for a team)',
+  'status': 'Status',
+  'priority': 'Priority',
+};
+
+String _fieldLabel(String key) => _fieldLabels[key] ?? key;
+
+/// One before/after value: Yes / No for switches, "None" when empty.
+String _valueText(Object? value) {
+  if (value == null) return 'None';
+  if (value is bool) return value ? 'Yes' : 'No';
+  if (value is String && value.isEmpty) return 'None';
+
+  return value.toString();
+}
+
+/// `{from, to}` pairs of [AuditLogEntry.changes] as readable lines. A field
+/// whose value is not tracked (`{changed: true}`) just says it changed.
+List<DialogField> _changeFields(Map<String, dynamic> changes) {
+  final fields = <DialogField>[];
+
+  for (final key in changes.keys) {
+    final change = changes[key];
+
+    if (change is Map && (change.containsKey('from') || change.containsKey('to'))) {
+      fields.add(
+        DialogField(
+          label: _fieldLabel(key),
+          value: '${_valueText(change['from'])}  →  ${_valueText(change['to'])}',
+          emphasize: key.startsWith('subLeaderCan'),
+        ),
+      );
+    } else {
+      fields.add(DialogField(label: _fieldLabel(key), value: 'Changed'));
+    }
+  }
+
+  return fields;
+}
+
+/// Medical-info views: which role the responder had on the case, and for a
+/// sub leader whose permission (the team leader) made it possible.
+List<DialogField> _medicalViewFields(
+  Map<String, dynamic> metadata,
+  Map<String, String> names,
+) {
+  final role = metadata['role'];
+  final delegatedBy = metadata['delegatedBy'];
+  final teamId = metadata['teamID'];
+
+  return [
+    if (role is String)
+      DialogField(
+        label: 'Role on the Case',
+        value: role == 'subLeader' ? 'Sub leader' : 'Team leader',
+        emphasize: true,
+      ),
+    if (delegatedBy is String && delegatedBy.isNotEmpty)
+      DialogField(
+        label: 'Allowed By (Team Leader)',
+        value: names[delegatedBy] ?? delegatedBy,
+      ),
+    if (teamId is String && teamId.isNotEmpty)
+      DialogField(label: 'Team', value: teamId),
+  ];
+}
+
 class AuditLogDetailDialog extends ConsumerWidget {
   final AuditLogEntry entry;
 
@@ -93,6 +166,22 @@ class AuditLogDetailDialog extends ConsumerWidget {
               ],
             ),
           ),
+          if (entry.changes.isNotEmpty)
+            DialogSection(
+              title: 'What Changed',
+              description: 'Value before the change, then after.',
+              icon: Icons.compare_arrows,
+              child: DialogFieldGrid(children: _changeFields(entry.changes)),
+            ),
+          if (entry.action == 'responder.medical_info_viewed' &&
+              _medicalViewFields(entry.metadata, names).isNotEmpty)
+            DialogSection(
+              title: 'Who Could See It',
+              icon: Icons.medical_information_outlined,
+              child: DialogFieldGrid(
+                children: _medicalViewFields(entry.metadata, names),
+              ),
+            ),
           DialogSection(
             title: 'More Details',
             description:
