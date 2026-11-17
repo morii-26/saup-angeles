@@ -86,14 +86,6 @@ class ResponderModel {
   // team.
   final String teamID;
 
-  // The vehicle this responder crews (`vehicles/{id}`); empty = none.
-  // Dispatching a responder also dispatches the rest of this vehicle's crew.
-  //
-  // READ-ONLY on the client model for the same reason as [teamID]: written
-  // only by FirestoreVehicleRepository's transactions, which keep it in step
-  // with `vehicles.responderIDs`, so it is NOT in toMap().
-  final String assignedVehicleID;
-
   // false = a NON-LOGINABLE account: a real responder profile with no Firebase
   // Auth user behind it (document id = auto id, not an auth uid), so it can
   // never sign in, receive credentials, or satisfy isResponder() in
@@ -101,8 +93,7 @@ class ResponderModel {
   //
   // Like [isPartner] it is the discriminator of the profile, chosen once by
   // the createResponder function and never edited, so it is NOT in toMap().
-  // What a non-loginable responder can do: join teams and vehicle crews and
-  // be sent with their crew (co-dispatch). What it cannot: be dispatched as
+  // What a non-loginable responder can do: join teams. What it cannot: be dispatched as
   // the PRIMARY responder, because nobody could update the response from the
   // field. (A partner officer is the same idea, but only ever pairs.)
   final bool canLogin;
@@ -129,7 +120,6 @@ class ResponderModel {
     this.unit = '',
     this.isTeamLeader = false,
     this.teamID = '',
-    this.assignedVehicleID = '',
     this.canLogin = true,
   });
 
@@ -186,7 +176,6 @@ class ResponderModel {
     String? unit,
     bool? isTeamLeader,
     String? teamID,
-    String? assignedVehicleID,
     bool? canLogin,
   }) {
     return ResponderModel(
@@ -209,7 +198,6 @@ class ResponderModel {
       unit: unit ?? this.unit,
       isTeamLeader: isTeamLeader ?? this.isTeamLeader,
       teamID: teamID ?? this.teamID,
-      assignedVehicleID: assignedVehicleID ?? this.assignedVehicleID,
       canLogin: canLogin ?? this.canLogin,
     );
   }
@@ -275,7 +263,6 @@ class ResponderModel {
       // Missing = not a team leader, so existing responders need no backfill.
       isTeamLeader: map['isTeamLeader'] == true,
       teamID: (map['teamID'] as String?)?.trim() ?? '',
-      assignedVehicleID: (map['assignedVehicleID'] as String?)?.trim() ?? '',
       // Only an explicit false: a missing field is a normal account.
       canLogin: map['canLogin'] != false,
     );

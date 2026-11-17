@@ -4,7 +4,6 @@ import '/widgets/dispatch/dispatch_action.dart';
 import '/widgets/dispatch/responder_summary_card.dart';
 import '/widgets/dispatch/responder_table.dart';
 import '/widgets/dispatch/teams_section.dart';
-import '/widgets/dispatch/vehicles_section.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../enum/responder_role.dart';
 import '/providers/dispatch_provider.dart';
@@ -59,8 +58,6 @@ class _DispatchViewState extends ConsumerState<DispatchView> {
           const ResponderTable(),
           const SizedBox(height: 24),
           const TeamsSection(),
-          const SizedBox(height: 24),
-          const VehiclesSection(),
         ],
       ),
     );

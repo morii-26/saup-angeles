@@ -6,8 +6,8 @@ import '/enum/report_status.dart';
 /// first un-dispatching them (see dispatchResponder's `fromReportId`).
 ///
 /// Read from the response document, so it only ever lists the primary
-/// responder of an assignment, never a vehicle-crew member or a partner
-/// (they travel with the primary).
+/// responder of an assignment, never a partner (who travels with the
+/// primary).
 class ActiveAssignment {
   final String reportId;
   final String responderId;
@@ -22,11 +22,6 @@ class ActiveAssignment {
   final String partnerId;
   final String partnerName;
 
-  /// Vehicle the primary was sent on, and how many crew members ride with
-  /// them (they move too).
-  final String vehicleName;
-  final int crewCount;
-
   const ActiveAssignment({
     required this.reportId,
     required this.responderId,
@@ -34,7 +29,5 @@ class ActiveAssignment {
     this.responderName = '',
     this.partnerId = '',
     this.partnerName = '',
-    this.vehicleName = '',
-    this.crewCount = 0,
   });
 }

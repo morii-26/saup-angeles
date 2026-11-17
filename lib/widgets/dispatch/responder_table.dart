@@ -4,12 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '/utils/app_colors.dart';
 import '/providers/dispatch_provider.dart';
 import '/providers/team_provider.dart';
-import '/providers/vehicle_provider.dart';
 import '/models/responder_model.dart';
 import '/repositories/dispatch_repository.dart'
     show DeactivationBlock, DeactivationBlockedException;
 import 'assign_team_dialog.dart';
-import 'assign_vehicle_dialog.dart';
 import 'edit_responder_dialog.dart';
 import 'team_leader_badge.dart';
 import 'responder_details_dialog.dart';
@@ -24,7 +22,6 @@ enum ResponderAction {
   viewDetails,
   edit,
   assignTeam,
-  assignVehicle,
   activate,
   deactivate,
 }
@@ -270,26 +267,6 @@ class _AvailabilityCell extends ConsumerWidget {
   }
 }
 
-/// The responder's vehicle name and plate, or a dash. Partners have none.
-class _VehicleCell extends ConsumerWidget {
-  final ResponderModel responder;
-
-  const _VehicleCell({required this.responder});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (responder.isPartner || responder.assignedVehicleID.isEmpty) {
-      return const Text('—');
-    }
-
-    final vehicle = ref.watch(
-      vehiclesByIdProvider.select((v) => v[responder.assignedVehicleID]),
-    );
-
-    return Text(vehicle?.label ?? '—');
-  }
-}
-
 /// The responder's team name, or a dash. Partners have no team.
 class _TeamCell extends ConsumerWidget {
   final ResponderModel responder;
@@ -329,8 +306,8 @@ class _TypeBadge extends StatelessWidget {
       message: isPartner
           ? 'Partner officer: no login, used for buddy pairing only'
           : noLogin
-              ? 'Non-loginable responder: no login. Joins teams and vehicle '
-                  'crews and is sent with their crew.'
+              ? 'Non-loginable responder: no login. Joins teams '
+                  'but cannot lead a response.'
               : 'Responder account with login',
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -599,7 +576,6 @@ class _ResponderDataTable extends ConsumerWidget {
           // indexes (0 code, 1 name, 2 role, 3 status; see
           // filteredRespondersProvider).
           const DataColumn(label: Text('TEAM')),
-          const DataColumn(label: Text('VEHICLE')),
           const DataColumn(label: Text('ACTIONS')),
         ],
         rows: responders.map((responder) {
@@ -633,7 +609,6 @@ class _ResponderDataTable extends ConsumerWidget {
               DataCell(_AvailabilityCell(responder: responder)),
               DataCell(_TypeBadge(responder: responder)),
               DataCell(_TeamCell(responder: responder)),
-              DataCell(_VehicleCell(responder: responder)),
               DataCell(
                 PopupMenuButton<ResponderAction>(
                   onSelected: (action) async {
@@ -660,15 +635,6 @@ class _ResponderDataTable extends ConsumerWidget {
                           barrierDismissible: false,
                           builder: (_) =>
                               AssignTeamDialog(responder: responder),
-                        );
-                        break;
-
-                      case ResponderAction.assignVehicle:
-                        showAppDialog(
-                          context: context,
-                          barrierDismissible: false,
-                          builder: (_) =>
-                              AssignVehicleDialog(responder: responder),
                         );
                         break;
 
@@ -713,15 +679,6 @@ class _ResponderDataTable extends ConsumerWidget {
                         child: ListTile(
                           leading: Icon(Icons.groups_outlined),
                           title: Text('Assign to Team'),
-                        ),
-                      ),
-
-                    if (!responder.isPartner)
-                      const PopupMenuItem(
-                        value: ResponderAction.assignVehicle,
-                        child: ListTile(
-                          leading: Icon(Icons.local_shipping_outlined),
-                          title: Text('Change Vehicle'),
                         ),
                       ),
 

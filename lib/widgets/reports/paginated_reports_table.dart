@@ -7,6 +7,8 @@ import '/enum/emergency_type.dart';
 import '/enum/report_priority.dart';
 import '/models/report_model.dart';
 import '/providers/auth_provider.dart';
+import '/providers/report_proximity_provider.dart';
+import '/utils/report_proximity.dart';
 import '/utils/app_colors.dart';
 import '/utils/report_priority_style.dart';
 import '/viewmodels/report_pagination_viewmodel.dart';
@@ -47,6 +49,11 @@ class PaginatedReportsTable extends ConsumerWidget {
   final ValueChanged<ReportModel>? onFocusOnMap;
   final ValueChanged<ReportModel>? onTrack;
   final String? selectedReportId;
+
+  /// Live Incidents only: colours each row by how many other live reports are
+  /// within 100 m (see reportProximityProvider), and pulses rows in a
+  /// cluster of more than 5.
+  final bool showProximity;
 
   /// Optional widget on the right of the title (e.g. a "View All" link).
   final Widget? headerAction;
@@ -91,6 +98,7 @@ class PaginatedReportsTable extends ConsumerWidget {
     this.onFocusOnMap,
     this.onTrack,
     this.selectedReportId,
+    this.showProximity = false,
     this.headerAction,
     this.showPagination = true,
     this.onPrevious,
@@ -243,6 +251,7 @@ class PaginatedReportsTable extends ConsumerWidget {
                           : (value) => onSelectChanged!(report, value),
                       actionWidth: actionWidth,
                       isSelected: report.reportID == selectedReportId,
+                      showProximity: showProximity,
                       onView: () => onView(report),
                       onFocusOnMap: onFocusOnMap == null
                           ? null
@@ -571,8 +580,17 @@ class _PaginationFooter extends StatelessWidget {
 
 /// A table row that shows [AppColors.rowHover] under the mouse, unless it
 /// already carries a state colour (selected / ticked), which wins.
+///
+/// With [proximity] (Live Incidents) the row is also coloured by how many
+/// other live reports are within 100 m:
+///  * low      - default styling;
+///  * moderate - amber gradient and left accent;
+///  * high     - red gradient and accent that pulse, to catch the eye.
+/// The pulse stops on its own when the cluster shrinks, and is replaced by a
+/// static highlight when the system asks for reduced motion.
 class _HoverRow extends StatefulWidget {
   final Color? color;
+  final ProximityInfo? proximity;
   final EdgeInsetsGeometry padding;
   final Widget child;
 
@@ -580,26 +598,148 @@ class _HoverRow extends StatefulWidget {
     required this.color,
     required this.padding,
     required this.child,
+    this.proximity,
   });
 
   @override
   State<_HoverRow> createState() => _HoverRowState();
 }
 
-class _HoverRowState extends State<_HoverRow> {
+class _HoverRowState extends State<_HoverRow>
+    with SingleTickerProviderStateMixin {
   bool _hovered = false;
+
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  ProximityLevel get _level => widget.proximity?.level ?? ProximityLevel.low;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HoverRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPulse();
+  }
+
+  /// Runs the controller only while the row is in a high-density cluster.
+  void _syncPulse() {
+    final shouldPulse =
+        _level == ProximityLevel.high && !MediaQuery.disableAnimationsOf(context);
+
+    if (shouldPulse && !_pulse.isAnimating) {
+      _pulse.repeat(reverse: true);
+    } else if (!shouldPulse && _pulse.isAnimating) {
+      _pulse.stop();
+      _pulse.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  /// Background of the row. [t] runs 0 -> 1 -> 0 while the pulse plays.
+  BoxDecoration _decoration(double t) {
+    final base = widget.color ?? (_hovered ? AppColors.rowHover : null);
+
+    switch (_level) {
+      case ProximityLevel.low:
+        return BoxDecoration(color: base);
+
+      case ProximityLevel.moderate:
+        return BoxDecoration(
+          color: base,
+          gradient: LinearGradient(
+            colors: [
+              AppColors.warning.withValues(alpha: 0.20),
+              AppColors.warning.withValues(alpha: 0.04),
+            ],
+          ),
+        );
+
+      case ProximityLevel.high:
+        return BoxDecoration(
+          color: base,
+          gradient: LinearGradient(
+            colors: [
+              AppColors.urgent.withValues(alpha: 0.16 + 0.24 * t),
+              AppColors.urgent.withValues(alpha: 0.03 + 0.09 * t),
+            ],
+          ),
+        );
+    }
+  }
+
+  /// The coloured stripe on the row's left edge. Drawn on top of the row
+  /// rather than as a border, so it never shifts the cells.
+  Color? _accent(double t) {
+    switch (_level) {
+      case ProximityLevel.low:
+        return null;
+      case ProximityLevel.moderate:
+        return AppColors.warning;
+      case ProximityLevel.high:
+        return Color.lerp(
+          AppColors.urgent.withValues(alpha: 0.6),
+          AppColors.urgent,
+          t,
+        );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
+    final info = widget.proximity;
+
+    Widget row = MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: Container(
-        color: widget.color ?? (_hovered ? AppColors.rowHover : null),
-        padding: widget.padding,
+      child: AnimatedBuilder(
+        animation: _pulse,
         child: widget.child,
+        builder: (context, child) {
+          final accent = _accent(_pulse.value);
+
+          return Stack(
+            children: [
+              Container(
+                decoration: _decoration(_pulse.value),
+                padding: widget.padding,
+                child: child,
+              ),
+              if (accent != null)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 4,
+                  child: ColoredBox(color: accent),
+                ),
+            ],
+          );
+        },
       ),
     );
+
+    if (info != null && _level != ProximityLevel.low) {
+      row = Tooltip(
+        message: '${info.nearby} other report${info.nearby == 1 ? '' : 's'} '
+            'within ${ProximityConfig.standard.radiusMeters.round()} m',
+        waitDuration: const Duration(milliseconds: 400),
+        child: row,
+      );
+    }
+
+    return row;
   }
 }
 
@@ -647,6 +787,7 @@ class _ReportRow extends ConsumerWidget {
   final ValueChanged<bool>? onCheckChanged;
   final double actionWidth;
   final bool isSelected;
+  final bool showProximity;
   final VoidCallback onView;
   final VoidCallback? onFocusOnMap;
   final VoidCallback? onTrack;
@@ -662,6 +803,7 @@ class _ReportRow extends ConsumerWidget {
     required this.onCheckChanged,
     required this.actionWidth,
     required this.isSelected,
+    required this.showProximity,
     required this.onView,
     required this.onFocusOnMap,
     required this.onTrack,
@@ -687,7 +829,16 @@ class _ReportRow extends ConsumerWidget {
                 ? 'Guest ${report.contactNumber}'
                 : 'Reporter $shortId';
 
+    // Watched only on Live Incidents; select() so a row rebuilds only when
+    // ITS own density changes.
+    final proximity = showProximity
+        ? ref.watch(
+            reportProximityProvider.select((m) => m[report.reportID]),
+          )
+        : null;
+
     return _HoverRow(
+      proximity: proximity,
       // Subtle tint on the incident currently highlighted on the map.
       color: isSelected
           ? AppColors.active.withAlpha(22)

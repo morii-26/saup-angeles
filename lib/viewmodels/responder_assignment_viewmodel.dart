@@ -186,7 +186,7 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
   /// Dispatches the currently selected responder to [reportId].
   /// Records `state.errorMessage` and rethrows on failure so callers can
   /// `await` and reflect success/failure.
-  Future<DispatchOutcome> dispatchSelected(String reportId) async {
+  Future<void> dispatchSelected(String reportId) async {
     final repository = _repository;
 
     if (repository == null) {
@@ -206,7 +206,7 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
     state = state.copyWith(isSubmitting: true, errorMessage: null);
 
     try {
-      final outcome = await repository.dispatchResponder(
+      await repository.dispatchResponder(
         reportId: reportId,
         responderId: responderId,
         partnerId: state.selectedPartnerId,
@@ -220,7 +220,6 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
         dispatchNote: '',
       );
 
-      return outcome;
     } catch (e) {
       state = state.copyWith(
         isSubmitting: false,
@@ -230,11 +229,11 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
     }
   }
 
-  /// Moves [assignment]'s responder (with their partner and vehicle crew)
+  /// Moves [assignment]'s responder (with their partner)
   /// from the report they are on to [toReportId], atomically. The note typed
   /// in the dialog goes on the new report. Records `state.errorMessage` and
   /// rethrows on failure, like [dispatchSelected].
-  Future<DispatchOutcome> reassignToReport({
+  Future<void> reassignToReport({
     required ActiveAssignment assignment,
     required String toReportId,
   }) async {
@@ -249,11 +248,11 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
     state = state.copyWith(isSubmitting: true, errorMessage: null);
 
     try {
-      final outcome = await repository.dispatchResponder(
+      await repository.dispatchResponder(
         reportId: toReportId,
         responderId: assignment.responderId,
         fromReportId: assignment.reportId,
-        // The buddy goes along; the crew follows from the responder's vehicle.
+        // The buddy goes along.
         partnerId: assignment.partnerId.isEmpty ? null : assignment.partnerId,
         dispatchNote: state.dispatchNote,
       );
@@ -265,7 +264,6 @@ class ResponderAssignmentViewModel extends Notifier<ResponderAssignmentState> {
         dispatchNote: '',
       );
 
-      return outcome;
     } catch (e) {
       state = state.copyWith(
         isSubmitting: false,

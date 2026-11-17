@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '/utils/app_colors.dart';
 import 'app_dialog.dart';
+import 'floating_window.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dialog kit
@@ -245,16 +246,12 @@ class _AppDialogShellState extends State<AppDialogShell> {
           )
         : Padding(padding: widget.bodyPadding, child: widget.child);
 
-    return Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(24),
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: const BorderSide(color: AppColors.border),
-      ),
-      child: SizedBox(
+    // Inside a floating window (Report Details, Track Responder) the shell
+    // draws window chrome instead of a Dialog: the header becomes the drag
+    // handle and the close X closes the window.
+    final window = FloatingWindowScope.maybeOf(context);
+
+    final framed = SizedBox(
         width: width,
         height: fixedHeight,
         child: ConstrainedBox(
@@ -282,7 +279,8 @@ class _AppDialogShellState extends State<AppDialogShell> {
                 iconColor: widget.iconColor,
                 extra: widget.headerExtra,
                 closeEnabled: widget.closeEnabled,
-                onClose: widget.onClose,
+                onClose: widget.onClose ?? window?.close,
+                onDrag: window?.moveBy,
               ),
               _hairline,
               if (widget.banner != null) ...[
@@ -313,7 +311,36 @@ class _AppDialogShellState extends State<AppDialogShell> {
             ],
           ),
         ),
+      );
+
+    if (window != null) {
+      return Material(
+        color: Colors.white,
+        elevation: window.isActive ? 18 : 4,
+        shadowColor: Colors.black87,
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: window.isActive ? AppColors.brand : AppColors.border,
+            width: window.isActive ? 1.5 : 1,
+          ),
+        ),
+        child: framed,
+      );
+    }
+
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(24),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: AppColors.border),
       ),
+      child: framed,
     );
   }
 }
@@ -330,7 +357,11 @@ class _DialogHeader extends StatelessWidget {
     required this.extra,
     required this.closeEnabled,
     required this.onClose,
+    this.onDrag,
   });
+
+  /// Set inside a floating window: dragging the header moves the window.
+  final void Function(Offset delta)? onDrag;
 
   final double? maxExtraHeight;
   final String title;
@@ -349,7 +380,7 @@ class _DialogHeader extends StatelessWidget {
     final hasMeta = (referenceNumber?.trim().isNotEmpty ?? false) ||
         badges.isNotEmpty;
 
-    return Padding(
+    final header = Padding(
       padding: const EdgeInsets.fromLTRB(
         kDialogPadding,
         20,
@@ -428,7 +459,7 @@ class _DialogHeader extends StatelessWidget {
                 icon: const Icon(Icons.close, size: 22),
                 color: AppColors.text2,
                 onPressed: closeEnabled
-                    ? (onClose ?? () => Navigator.of(context).pop())
+                    ? (onClose ?? () => closeDialogOrWindow(context))
                     : null,
               ),
             ],
@@ -441,6 +472,19 @@ class _DialogHeader extends StatelessWidget {
                   : _CappedScroll(maxHeight: maxExtraHeight!, child: extra!),
             ),
         ],
+      ),
+    );
+
+    final drag = onDrag;
+    if (drag == null) return header;
+
+    // Floating window: drag the header to move the window.
+    return MouseRegion(
+      cursor: SystemMouseCursors.move,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanUpdate: (details) => drag(details.delta),
+        child: header,
       ),
     );
   }

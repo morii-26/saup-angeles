@@ -148,8 +148,7 @@ class FirestoreResponderAssignmentRepository
     // drops out.
     return _activeDepartmentRespondersQuery.snapshots().map((snapshot) {
       // A non-loginable responder is never offered as the PRIMARY: nobody
-      // could update the response from the field. They still go out with their
-      // vehicle crew (see the co-dispatch in dispatchResponder).
+      // could update the response from the field.
       final responders = _accountsOnly(_parseResponders(snapshot))
           .where((r) => r.isOnDuty && r.isAvailable && r.canLogin)
           .toList();
@@ -211,8 +210,6 @@ class FirestoreResponderAssignmentRepository
             status: parseReportStatus(data['status'] as String?),
             partnerId: ResponseModel.partnerOf(data),
             partnerName: _trimmedString(data[ResponseModel.partnerNameField]),
-            vehicleName: _trimmedString(data[ResponseModel.vehicleNameField]),
-            crewCount: ResponseModel.coResponderIdsOf(data).length,
           ),
         );
       }
@@ -295,7 +292,7 @@ class FirestoreResponderAssignmentRepository
   }
 
   @override
-  Future<DispatchOutcome> dispatchResponder({
+  Future<void> dispatchResponder({
     required String reportId,
     required String responderId,
     String? partnerId,
@@ -337,7 +334,7 @@ class FirestoreResponderAssignmentRepository
     // same responder at the same time can't both succeed: the loser's
     // transaction re-runs, sees isAvailable == false, and throws
     // ResponderUnavailableException.
-    return _firestore.runTransaction<DispatchOutcome>((transaction) async {
+    return _firestore.runTransaction<void>((transaction) async {
       // All reads first, then writes.
       final responseSnap = await transaction.get(responseRef);
       final responderSnap = await transaction.get(responderRef);
@@ -383,10 +380,7 @@ class FirestoreResponderAssignmentRepository
         }
       }
 
-      // Crew and partner of the assignment being left: they go along.
-      final movingCrewIds = fromData == null
-          ? const <String>{}
-          : ResponseModel.coResponderIdsOf(fromData).toSet();
+      // Partner of the assignment being left: they go along.
       final movingPartnerId =
           fromData == null ? '' : ResponseModel.partnerOf(fromData);
 
@@ -428,53 +422,19 @@ class FirestoreResponderAssignmentRepository
                   _respondersCollection.doc(previousPartnerId),
                 );
 
-      // ---- Vehicle crew (co-dispatch). Still reads: they must all come
-      // before the first write below. ----
+      // Leftover crew from before vehicles were removed: nobody is added to a
+      // crew any more, but anyone still locked to this report (or to the one
+      // being left) by an old dispatch must be freed. Reads come before the
+      // first write below.
       final previousCoIds = ResponseModel.coResponderIdsOf(responseData);
+      final leftCoIds = fromData == null
+          ? const <String>[]
+          : ResponseModel.coResponderIdsOf(fromData);
 
-      final vehicleId =
-          _trimmedString(responderSnap.data()?['assignedVehicleID']);
-
-      final vehicleSnap = vehicleId.isEmpty
-          ? null
-          : await transaction.get(
-              _firestore.collection('vehicles').doc(vehicleId),
-            );
-
-      final vehicleData = vehicleSnap?.data();
-      final crewIds = <String>[];
-      var vehicleUsed = false;
-
-      // The vehicle counts only if it is this station's and still lists the
-      // primary on its crew (a stale assignedVehicleID is ignored).
-      if (vehicleData != null &&
-          vehicleData['department'] == department.name &&
-          _trimmedString(vehicleData['serviceID']) == agencyId) {
-        final ids = vehicleData['responderIDs'];
-        final crew = ids is List ? ids.whereType<String>().toList() : const <String>[];
-
-        if (crew.contains(responderId)) {
-          vehicleUsed = true;
-          crewIds.addAll(
-            crew.where((id) => id != responderId && id != newPartnerId),
-          );
-        }
-      }
-
-      final crewSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
-
-      for (final id in crewIds) {
-        crewSnaps.add(await transaction.get(_respondersCollection.doc(id)));
-      }
-
-      // Crew of the assignment being replaced who are not in the new crew:
-      // they are freed below.
       final staleSnaps = <DocumentSnapshot<Map<String, dynamic>>>[];
 
-      for (final id in previousCoIds) {
-        if (id == responderId || id == newPartnerId || crewIds.contains(id)) {
-          continue;
-        }
+      for (final id in {...previousCoIds, ...leftCoIds}) {
+        if (id == responderId || id == newPartnerId) continue;
 
         staleSnaps.add(await transaction.get(_respondersCollection.doc(id)));
       }
@@ -514,8 +474,7 @@ class FirestoreResponderAssignmentRepository
       // done) or release the lock from the field. They can only go as crew.
       if (responderData['canLogin'] == false) {
         throw const ResponderUnavailableException(
-          'That responder has no login, so they cannot lead a response. '
-          'Dispatch a responder on their vehicle instead.',
+          'That responder has no login, so they cannot lead a response.',
         );
       }
 
@@ -525,8 +484,8 @@ class FirestoreResponderAssignmentRepository
         );
       }
 
-      // Locked, but to THIS report as part of the previous crew: allowed, so
-      // a crew member can be made the primary on a reassign.
+      // Locked, but to THIS report as leftover crew of an old dispatch:
+      // allowed, so they can be made the primary on a reassign.
       final lockedHereAsCrew = responderData[_currentReportField] == reportId &&
           previousCoIds.contains(responderId);
 
@@ -548,35 +507,6 @@ class FirestoreResponderAssignmentRepository
           !movingPrimary) {
         throw const ResponderUnavailableException();
       }
-
-      // Who of the crew can actually go. Anyone who cannot is skipped (and
-      // reported), never a reason to refuse the whole dispatch.
-      final coGoing = <DocumentSnapshot<Map<String, dynamic>>>[];
-      final skipped = <CoDispatchSkip>[];
-
-      for (final snap in crewSnaps) {
-        final data = snap.data();
-        final name = _trimmedString(data?['fullName']);
-        final reason = _crewSkipReason(
-          data,
-          reportId,
-          movingFrom: movingCrewIds.contains(snap.id) ? fromId : '',
-        );
-
-        if (reason == null) {
-          coGoing.add(snap);
-        } else {
-          skipped.add(
-            CoDispatchSkip(
-              responderId: snap.id,
-              name: name.isEmpty ? 'A crew member' : name,
-              reason: reason,
-            ),
-          );
-        }
-      }
-
-      final coIds = coGoing.map((s) => s.id).toSet();
 
       // Server-side re-check of the partner, same posture as the responder.
       String partnerLabel = '';
@@ -671,27 +601,20 @@ class FirestoreResponderAssignmentRepository
       if (previousSnap != null &&
           previousSnap.exists &&
           previousData != null &&
-          previousData[_currentReportField] == reportId &&
-          // Staying aboard as crew: the lock below keeps them.
-          !coIds.contains(previousSnap.id)) {
+          previousData[_currentReportField] == reportId) {
         transaction.update(previousSnap.reference, {
           _availabilityField: true,
           _currentReportField: FieldValue.delete(),
         });
       }
 
-      // Co-dispatch: lock each crew member who is going.
-      for (final snap in coGoing) {
-        transaction.update(snap.reference, {
-          _availabilityField: false,
-          _currentReportField: reportId,
-        });
-      }
-
-      // Reassign: free the previous crew who are not going now, but only if
-      // they are still locked to THIS report.
+      // Free leftover crew, but only if they are still locked to one of the
+      // two reports this transaction releases.
       for (final snap in staleSnaps) {
-        if (snap.exists && snap.data()?[_currentReportField] == reportId) {
+        final lockedTo = snap.data()?[_currentReportField];
+
+        if (snap.exists &&
+            (lockedTo == reportId || (fromId.isNotEmpty && lockedTo == fromId))) {
           transaction.update(snap.reference, {
             _availabilityField: true,
             _currentReportField: FieldValue.delete(),
@@ -722,7 +645,7 @@ class FirestoreResponderAssignmentRepository
       ];
 
       // Reassign to another report: the report being left loses the
-      // responder, partner and crew, and goes back to pending so it can be
+      // responder and partner, and goes back to pending so it can be
       // staffed again. One note records why. Keys are the ones firestore.rules
       // let a dispatcher write.
       if (fromResponseRef != null && fromData != null) {
@@ -743,9 +666,6 @@ class FirestoreResponderAssignmentRepository
           ResponseModel.responderNameField: FieldValue.delete(),
           ResponseModel.partnerIdField: FieldValue.delete(),
           ResponseModel.partnerNameField: FieldValue.delete(),
-          ResponseModel.vehicleIdField: FieldValue.delete(),
-          ResponseModel.vehicleNameField: FieldValue.delete(),
-          ResponseModel.vehiclePlateField: FieldValue.delete(),
           ResponseModel.coResponderIdsField: FieldValue.delete(),
           ResponseModel.coRespondersField: FieldValue.delete(),
           'status': ReportStatus.pending.name,
@@ -768,75 +688,12 @@ class FirestoreResponderAssignmentRepository
             newPartnerId.isEmpty ? FieldValue.delete() : newPartnerId,
         ResponseModel.partnerNameField:
             partnerLabel.isEmpty ? FieldValue.delete() : partnerLabel,
-        // Vehicle and crew, written (or cleared) together with the primary.
-        ResponseModel.vehicleIdField:
-            vehicleUsed ? vehicleId : FieldValue.delete(),
-        ResponseModel.vehicleNameField: vehicleUsed
-            ? _trimmedString(vehicleData?['vehicleName'])
-            : FieldValue.delete(),
-        ResponseModel.vehiclePlateField: vehicleUsed
-            ? _trimmedString(vehicleData?['plateNumber'])
-            : FieldValue.delete(),
-        ResponseModel.coResponderIdsField: coGoing.isEmpty
-            ? FieldValue.delete()
-            : coGoing.map((s) => s.id).toList(),
-        ResponseModel.coRespondersField: coGoing.isEmpty
-            ? FieldValue.delete()
-            : [
-                for (final snap in coGoing)
-                  {
-                    'responderID': snap.id,
-                    'responderName': _trimmedString(snap.data()?['fullName']),
-                  },
-              ],
+        // Clears any leftover crew from an old dispatch.
+        ResponseModel.coResponderIdsField: FieldValue.delete(),
+        ResponseModel.coRespondersField: FieldValue.delete(),
         'status': ReportStatus.accepted.name,
         'acceptedAt': FieldValue.serverTimestamp(),
       });
-
-      return DispatchOutcome(
-        vehicleName: vehicleUsed ? _trimmedString(vehicleData?['vehicleName']) : '',
-        coResponderNames: [
-          for (final snap in coGoing) _trimmedString(snap.data()?['fullName']),
-        ],
-        skipped: skipped,
-      );
     });
-  }
-
-  /// Why a vehicle-mate cannot be sent with the primary, or null when they
-  /// can. A mate already locked to THIS report (re-dispatch of the same crew)
-  /// is fine.
-  String? _crewSkipReason(
-    Map<String, dynamic>? data,
-    String reportId, {
-    String movingFrom = '',
-  }) {
-    if (data == null) return 'Profile not found';
-
-    if (data['department'] != department.name ||
-        _stationOf(data) != agencyId) {
-      return 'Belongs to another station';
-    }
-
-    if (data['isDummy'] == true ||
-        data['accountType'] == ResponderModel.partnerAccountType) {
-      return 'Partner officers cannot be sent as crew';
-    }
-
-    if (data['isActive'] == false) return 'Account is inactive';
-
-    // Also fine: locked to the report the crew is being moved off.
-    final lockedHere = data[_currentReportField] == reportId ||
-        (movingFrom.isNotEmpty && data[_currentReportField] == movingFrom);
-
-    if (data[_dutyField] == false && !lockedHere) return 'Off duty';
-
-    if (data[_availabilityField] == false && !lockedHere) {
-      return _trimmedString(data[_currentReportField]).isNotEmpty
-          ? 'On another incident'
-          : 'Off duty';
-    }
-
-    return null;
   }
 }

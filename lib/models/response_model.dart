@@ -6,38 +6,6 @@ import 'dispatch_note.dart';
 import 'responder_attachment.dart';
 import 'responder_note.dart';
 
-/// A responder sent along with the primary because they crew the same vehicle
-/// (see ResponseModel.coResponders).
-class CoResponder {
-  final String id;
-  final String name;
-
-  const CoResponder({required this.id, this.name = ''});
-
-  static List<CoResponder> parseAll(Object? raw) {
-    if (raw is! List) return const [];
-
-    final result = <CoResponder>[];
-
-    for (final entry in raw) {
-      if (entry is! Map) continue;
-
-      final id = (entry['responderID'] as String?)?.trim() ?? '';
-
-      if (id.isEmpty) continue;
-
-      result.add(
-        CoResponder(
-          id: id,
-          name: (entry['responderName'] as String?)?.trim() ?? '',
-        ),
-      );
-    }
-
-    return result;
-  }
-}
-
 /// One service's response to a report: `responses/{reportID}_{serviceType}`.
 ///
 /// Created ONLY by the onReportCreated Cloud Function, so this model has no
@@ -88,16 +56,10 @@ class ResponseModel {
   final String assignedPartnerID;
   final String assignedPartnerName;
 
-  /// Vehicle co-dispatch. When the primary responder crews a vehicle, the
-  /// whole crew is sent with them: the vehicle (id, name, plate) and the
-  /// OTHER crew members (ids for queries and rules, id + name for display)
-  /// are stored here at dispatch. Empty when the primary was sent without a
-  /// vehicle, or nobody else on the crew could be sent.
-  final String assignedVehicleID;
-  final String assignedVehicleName;
-  final String assignedVehiclePlate;
+  /// Responders locked to this response by a dispatch made before vehicles
+  /// were removed. Nothing creates them any more; the ids are only read so a
+  /// reassign can free anyone still locked.
   final List<String> coResponderIDs;
-  final List<CoResponder> coResponders;
   final ReportStatus status;
   final DateTime? createdAt;
   final DateTime? acceptedAt;
@@ -130,11 +92,7 @@ class ResponseModel {
     this.assignedResponderName = '',
     this.assignedPartnerID = '',
     this.assignedPartnerName = '',
-    this.assignedVehicleID = '',
-    this.assignedVehicleName = '',
-    this.assignedVehiclePlate = '',
     this.coResponderIDs = const [],
-    this.coResponders = const [],
     this.status = ReportStatus.pending,
     this.createdAt,
     this.acceptedAt,
@@ -166,14 +124,11 @@ class ResponseModel {
   static const partnerIdField = 'assignedPartnerID';
   static const partnerNameField = 'assignedPartnerName';
 
-  /// Firestore fields written by vehicle co-dispatch.
-  static const vehicleIdField = 'assignedVehicleID';
-  static const vehicleNameField = 'assignedVehicleName';
-  static const vehiclePlateField = 'assignedVehiclePlate';
+  /// Leftover crew fields from old dispatches (cleared on every dispatch).
   static const coResponderIdsField = 'coResponderIDs';
   static const coRespondersField = 'coResponders';
 
-  /// The co-dispatched responder ids of a raw response document.
+  /// The leftover crew ids of a raw response document.
   static List<String> coResponderIdsOf(Map<String, dynamic> data) {
     final raw = data[coResponderIdsField];
 
@@ -208,7 +163,6 @@ class ResponseModel {
   bool get isUnrouted => routingStatus == 'unrouted';
   bool get hasResponder => assignedTo.isNotEmpty;
   bool get hasPartner => assignedPartnerID.isNotEmpty;
-  bool get hasCoResponders => coResponderIDs.isNotEmpty;
   bool get isOpen => status != ReportStatus.resolved;
 
   /// A responder is assigned and this service is still live (dispatched or on
@@ -245,11 +199,7 @@ class ResponseModel {
       assignedResponderName: (map[responderNameField] as String?)?.trim() ?? '',
       assignedPartnerID: partnerOf(map),
       assignedPartnerName: (map[partnerNameField] as String?)?.trim() ?? '',
-      assignedVehicleID: (map[vehicleIdField] as String?)?.trim() ?? '',
-      assignedVehicleName: (map[vehicleNameField] as String?)?.trim() ?? '',
-      assignedVehiclePlate: (map[vehiclePlateField] as String?)?.trim() ?? '',
       coResponderIDs: coResponderIdsOf(map),
-      coResponders: CoResponder.parseAll(map[coRespondersField]),
       status: parseReportStatus(map['status'] as String?),
       createdAt: ts('createdAt'),
       acceptedAt: ts('acceptedAt'),

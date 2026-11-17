@@ -52,41 +52,6 @@ class DispatchNoteException implements Exception {
   String toString() => 'DispatchNoteException: $message';
 }
 
-/// A vehicle-mate who was NOT sent with the primary, and why.
-class CoDispatchSkip {
-  final String responderId;
-  final String name;
-  final String reason;
-
-  const CoDispatchSkip({
-    required this.responderId,
-    required this.name,
-    required this.reason,
-  });
-}
-
-/// What a dispatch did beyond the primary responder.
-class DispatchOutcome {
-  /// The vehicle the primary crews and the response now records ('' = none).
-  final String vehicleName;
-
-  /// Crew members sent along with the primary.
-  final List<String> coResponderNames;
-
-  /// Crew members who could not be sent (off duty, on another incident...).
-  final List<CoDispatchSkip> skipped;
-
-  const DispatchOutcome({
-    this.vehicleName = '',
-    this.coResponderNames = const [],
-    this.skipped = const [],
-  });
-
-  static const none = DispatchOutcome();
-
-  bool get hasCoDispatch => coResponderNames.isNotEmpty;
-}
-
 abstract class ResponderAssignmentRepository {
   /// Live list of responders that are free to be dispatched — same
   /// department and, when the dispatcher has an agency, same agency. Busy
@@ -132,15 +97,6 @@ abstract class ResponderAssignmentRepository {
   /// or [ReportAlreadyDispatchedException] when the state changed underneath
   /// the caller. Other errors propagate unwrapped.
   ///
-  /// VEHICLE CO-DISPATCH: when the responder crews a vehicle, every OTHER
-  /// member of that crew who is free is dispatched with them in the same
-  /// transaction: locked (isAvailable: false, currentReportID) and written on
-  /// the response (assignedVehicle*, coResponderIDs, coResponders). A crew
-  /// member who cannot be sent (inactive, off duty, on another incident) is
-  /// skipped, not an error, and listed in the returned [DispatchOutcome]. On
-  /// a reassign, the previous crew is freed. Crew members are freed when the
-  /// response ends by the releaseCoRespondersOnResponseEnd Cloud Function.
-  ///
   /// There is no release counterpart for the primary here: responders free
   /// themselves from the mobile app when they clear an incident.
   ///
@@ -148,12 +104,12 @@ abstract class ResponderAssignmentRepository {
   /// is already working another of this station's reports (accepted or en
   /// route) onto [reportId], with no manual un-dispatch first. In the SAME
   /// transaction the response on [fromReportId] drops the responder (and
-  /// their partner and vehicle crew, who travel with them) and goes back to
+  /// their partner, who travels with them) and goes back to
   /// `pending`, while the responder stays locked (isAvailable: false) with
   /// `currentReportID` pointing at [reportId]. Refused when the responder is
   /// not the assignee of [fromReportId], or that report is already on scene
   /// or resolved.
-  Future<DispatchOutcome> dispatchResponder({
+  Future<void> dispatchResponder({
     required String reportId,
     required String responderId,
     String? partnerId,

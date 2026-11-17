@@ -7,11 +7,8 @@ import '/models/active_assignment.dart';
 import '/models/dispatch_note.dart';
 import '/models/report_model.dart';
 import '/providers/auth_provider.dart';
-import '/providers/dispatch_provider.dart';
 import '/providers/team_provider.dart';
-import '/providers/vehicle_provider.dart';
 import '/repositories/responder_assignment_repository.dart';
-import '/utils/co_dispatch_crew.dart';
 import '/utils/app_colors.dart';
 import '/providers/available_responders_page_provider.dart';
 import '/providers/responder_assignment_provider.dart';
@@ -87,17 +84,15 @@ class _ResponderSelectorDialogState
         ref.read(responderAssignmentProvider).selectedPartnerId != null;
 
     try {
-      final outcome = await _vm.dispatchSelected(widget.report.reportID);
+      await _vm.dispatchSelected(widget.report.reportID);
 
       navigator.pop();
       messenger.showSnackBar(
         SnackBar(
-          // Longer when someone was left behind: the dispatcher must read it.
-          duration: Duration(seconds: outcome.skipped.isEmpty ? 4 : 8),
+          duration: const Duration(seconds: 4),
           content: Text(
             '${withPartner ? 'Responder and partner officer were' : 'Responder was'} '
-            'assigned to ${widget.report.referenceNumber}.'
-            '${_crewSummary(outcome)}',
+            'assigned to ${widget.report.referenceNumber}.',
           ),
         ),
       );
@@ -126,10 +121,7 @@ class _ResponderSelectorDialogState
           'Move $name from $fromLabel to $toLabel?\n\n'
           '$fromLabel goes back to Pending with no responder'
           '${assignment.status == ReportStatus.dispatched ? ' (they are already en route)' : ''}. '
-          '${assignment.partnerId.isNotEmpty ? 'Their partner officer' : ''}'
-          '${assignment.partnerId.isNotEmpty && assignment.crewCount > 0 ? ' and ' : ''}'
-          '${assignment.crewCount > 0 ? 'their vehicle crew' : ''}'
-          '${assignment.partnerId.isNotEmpty || assignment.crewCount > 0 ? ' move with them.' : ''}',
+          '${assignment.partnerId.isNotEmpty ? 'Their partner officer moves with them.' : ''}',
         ),
         actions: [
           TextButton(
@@ -147,7 +139,7 @@ class _ResponderSelectorDialogState
     if (confirmed != true || !mounted) return;
 
     try {
-      final outcome = await _vm.reassignToReport(
+      await _vm.reassignToReport(
         assignment: assignment,
         toReportId: widget.report.reportID,
       );
@@ -155,10 +147,10 @@ class _ResponderSelectorDialogState
       navigator.pop();
       messenger.showSnackBar(
         SnackBar(
-          duration: Duration(seconds: outcome.skipped.isEmpty ? 5 : 8),
+          duration: const Duration(seconds: 5),
           content: Text(
             '$name was reassigned from $fromLabel to $toLabel. '
-            '$fromLabel is back to Pending.${_crewSummary(outcome)}',
+            '$fromLabel is back to Pending.',
           ),
         ),
       );
@@ -233,8 +225,6 @@ class _ResponderSelectorDialogState
                                 '${referenceById[a.reportId] ?? 'another report'}',
                             if (a.partnerName.isNotEmpty)
                               'Partner ${a.partnerName}',
-                            if (a.crewCount > 0)
-                              '+${a.crewCount} crew${a.vehicleName.isEmpty ? '' : ' (${a.vehicleName})'}',
                           ].join(' · '),
                           softWrap: true,
                           style: const TextStyle(
@@ -262,61 +252,10 @@ class _ResponderSelectorDialogState
     );
   }
 
-  /// The vehicle crew part of the success message ('' for a solo dispatch).
-  String _crewSummary(DispatchOutcome outcome) {
-    final names = outcome.coResponderNames.where((n) => n.isNotEmpty).toList();
-
-    final sent = names.isEmpty
-        ? ''
-        : ' ${names.join(', ')} ${names.length == 1 ? 'was' : 'were'} sent '
-            'with them (${outcome.vehicleName}).';
-
-    final left = outcome.skipped.isEmpty
-        ? ''
-        : ' Not sent: ${outcome.skipped.map((s) => '${s.name} (${s.reason})').join(', ')}.';
-
-    return '$sent$left';
-  }
-
-  /// Shown once a responder is picked: who from their vehicle goes with
-  /// them. Same rules as the dispatch transaction, which has the last word.
-  Widget _buildCrewPreview(CrewPreview crew) {
-    final going = crew.going.map((r) => r.fullName).join(', ');
-    final held = crew.held
-        .map((h) => '${h.responder.fullName} (${h.reason})')
-        .join(', ');
-
-    return DialogCallout(
-      tone: DialogTone.info,
-      icon: Icons.local_shipping_outlined,
-      title: 'Vehicle crew is dispatched together',
-      message: [
-        crew.vehicle.label,
-        going.isEmpty
-            ? 'No one else on this vehicle is available.'
-            : 'Also dispatched: $going.',
-        if (held.isNotEmpty) 'Not dispatched: $held.',
-      ].join('\n'),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(responderAssignmentProvider);
     final page = ref.watch(availableRespondersPageProvider);
-
-    final selected = state.responders
-        .where((r) => r.id == state.selectedResponderId)
-        .firstOrNull;
-
-    final crew = selected == null
-        ? null
-        : previewCrew(
-            primary: selected,
-            vehicle: ref.watch(vehiclesByIdProvider)[selected.assignedVehicleID],
-            responders:
-                ref.watch(dispatchProvider.select((s) => s.responders)),
-          );
 
     final canSubmit = state.selectedResponderId != null && !state.isSubmitting;
 
@@ -416,11 +355,6 @@ class _ResponderSelectorDialogState
                 color: AppColors.text1,
               ),
             ),
-          ],
-          // Vehicle co-dispatch preview
-          if (crew != null && (crew.going.isNotEmpty || crew.held.isNotEmpty)) ...[
-            const SizedBox(height: 16),
-            _buildCrewPreview(crew),
           ],
           // Buddy system: optional partner officer (police only)
           if (isPolice) ...[

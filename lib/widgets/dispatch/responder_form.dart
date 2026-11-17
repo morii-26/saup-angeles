@@ -526,8 +526,7 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
                   icon: Icons.info_outline,
                   title: 'No sign-in',
                   message: 'This responder cannot sign in or receive an '
-                      'email. They can be added to teams and vehicles and are '
-                      'sent out with their vehicle crew, but they cannot be '
+                      'email. They can be added to teams, but they cannot be '
                       'dispatched on their own.',
                 ),
               ],

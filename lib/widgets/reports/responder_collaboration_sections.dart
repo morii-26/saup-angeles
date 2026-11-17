@@ -569,22 +569,6 @@ class ServiceResponseDetailCard extends StatelessWidget {
                 emphasize: primary.isNotEmpty,
                 wide: true,
               ),
-              if (response.assignedVehicleID.isNotEmpty)
-                DialogField(
-                  label: 'Vehicle',
-                  value: [
-                    response.assignedVehicleName,
-                    response.assignedVehiclePlate,
-                  ].where((p) => p.isNotEmpty).join(' · '),
-                ),
-              if (response.hasCoResponders)
-                DialogField(
-                  label: 'Also Dispatched (Same Vehicle)',
-                  value: response.coResponders
-                      .map((c) => c.name.isEmpty ? c.id : c.name)
-                      .join(', '),
-                  wide: true,
-                ),
               DialogField(label: 'Accepted', value: _time(response.acceptedAt)),
               DialogField(
                 label: 'Responder Sent',

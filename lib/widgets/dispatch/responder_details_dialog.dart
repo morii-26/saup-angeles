@@ -5,7 +5,6 @@ import 'package:intl/intl.dart';
 import '/models/responder_model.dart';
 import '/providers/responder_provider.dart';
 import '/providers/team_provider.dart';
-import '/providers/vehicle_provider.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
 import 'dispatched_reports_history.dart';
@@ -119,14 +118,6 @@ class _ResponderDetailsDialogState
                             .watch(teamsByIdProvider)[responder.teamID]
                             ?.teamName ??
                         'No team',
-                  ),
-                if (!responder.isPartner)
-                  DialogField(
-                    label: 'Vehicle',
-                    value: ref
-                            .watch(vehiclesByIdProvider)[responder.assignedVehicleID]
-                            ?.label ??
-                        'No vehicle',
                   ),
                 DialogField(
                   label: 'Agency / Station',

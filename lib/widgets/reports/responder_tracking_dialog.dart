@@ -13,7 +13,8 @@ import '/utils/responder_tracking.dart';
 import '/viewmodels/reports_viewmodel.dart';
 import 'eta_card.dart';
 import 'responder_tracking_map.dart';
-import '/widgets/common/app_dialog.dart';
+import '/providers/floating_window_provider.dart';
+import '/widgets/common/floating_window.dart';
 import '/widgets/common/dialog_kit.dart';
 
 /// Opens the live tracking dialog for a report. Offer this only for reports
@@ -24,10 +25,17 @@ Future<void> showResponderTrackingDialog(
   BuildContext context,
   String reportID,
 ) {
-  return showAppDialog<void>(
-    context: context,
-    builder: (_) => ResponderTrackingDialog(reportID: reportID),
+  // A floating window, not a modal: several can be open at once, each
+  // draggable, and the dashboard behind stays usable.
+  openFloatingWindow(
+    context,
+    kind: FloatingWindowKind.responderTracking,
+    reportID: reportID,
+    width: AppDialogSize.standard.resolve(context),
+    child: ResponderTrackingDialog(reportID: reportID),
   );
+
+  return Future<void>.value();
 }
 
 /// Who was sent, where they are right now, and how long until they arrive.
@@ -54,7 +62,7 @@ class ResponderTrackingDialog extends ConsumerWidget {
         actions: [
           DialogButton(
             label: 'Close',
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => closeDialogOrWindow(context),
           ),
         ],
         child: const Text(
@@ -96,7 +104,7 @@ class ResponderTrackingDialog extends ConsumerWidget {
       actions: [
         DialogButton(
           label: 'Close',
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => closeDialogOrWindow(context),
         ),
       ],
       child: DialogSections(
