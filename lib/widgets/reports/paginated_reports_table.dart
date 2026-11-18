@@ -8,6 +8,7 @@ import '/enum/report_priority.dart';
 import '/models/report_model.dart';
 import '/providers/auth_provider.dart';
 import '/providers/report_proximity_provider.dart';
+import '/utils/duplicate_report_finder.dart';
 import '/utils/report_proximity.dart';
 import '/utils/app_colors.dart';
 import '/utils/report_priority_style.dart';
@@ -50,9 +51,10 @@ class PaginatedReportsTable extends ConsumerWidget {
   final ValueChanged<ReportModel>? onTrack;
   final String? selectedReportId;
 
-  /// Live Incidents only: colours each row by how many other live reports are
-  /// within 100 m (see reportProximityProvider), and pulses rows in a
-  /// cluster of more than 5.
+  /// Live Incidents only: colours each row by how many different people
+  /// reported the same kind of incident within 300 m in the last hour (the
+  /// server's `nearbyReportCount`, see reportProximityProvider), and pulses
+  /// rows where more than 5 people did.
   final bool showProximity;
 
   /// Optional widget on the right of the title (e.g. a "View All" link).
@@ -732,14 +734,90 @@ class _HoverRowState extends State<_HoverRow>
 
     if (info != null && _level != ProximityLevel.low) {
       row = Tooltip(
-        message: '${info.nearby} other report${info.nearby == 1 ? '' : 's'} '
-            'within ${ProximityConfig.standard.radiusMeters.round()} m',
+        message: '${info.nearby} other '
+            '${info.nearby == 1 ? 'person' : 'people'} reported this within '
+            '${kClusterRadiusMeters.round()} m in the last hour',
         waitDuration: const Duration(milliseconds: 400),
         child: row,
       );
     }
 
     return row;
+  }
+}
+
+// ─── Corroboration ─────────────────────────────────────────────────────────
+
+/// Small pills under the reference number: how many different people reported
+/// this incident, and how many repeats from the same reporter were added to it.
+class _CorroborationPills extends StatelessWidget {
+  final ReportModel report;
+
+  const _CorroborationPills({required this.report});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 4,
+      runSpacing: 3,
+      children: [
+        if (report.isCorroborated)
+          _Pill(
+            icon: Icons.groups_outlined,
+            label: '${report.peopleReporting} reporters',
+            tooltip: '${report.nearbyReportCount} other '
+                '${report.nearbyReportCount == 1 ? 'person' : 'people'} '
+                'reported this kind of incident within '
+                '${kClusterRadiusMeters.round()} m in the last hour.',
+          ),
+        if (report.hasFollowUps)
+          _Pill(
+            icon: Icons.add_comment_outlined,
+            label: '+${report.followUps.length} follow-up'
+                '${report.followUps.length == 1 ? '' : 's'}',
+            tooltip: 'The same reporter sent more details. Open the report '
+                'to read them.',
+          ),
+      ],
+    );
+  }
+}
+
+class _Pill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String tooltip;
+
+  const _Pill({required this.icon, required this.label, required this.tooltip});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 400),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: AppColors.infoBg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 11, color: AppColors.info),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.info,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -884,11 +962,23 @@ class _ReportRow extends ConsumerWidget {
             width: _referenceWidth,
             child: Padding(
               padding: const EdgeInsets.only(right: _cellGap),
-              child: Text(
-                report.referenceNumber,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: AppColors.text1),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    report.referenceNumber,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        const TextStyle(fontSize: 13, color: AppColors.text1),
+                  ),
+                  if (report.isCorroborated || report.hasFollowUps)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: _CorroborationPills(report: report),
+                    ),
+                ],
               ),
             ),
           ),

@@ -250,6 +250,14 @@ service cloud.firestore {
             && resource.data.get('subLeaderCanUpdate', false) == true);
     }
 
+    // NEW [duplicates/clustering] Report fields only the routing Cloud Function
+    // writes: the merge (mergedInto, mergedAt), the follow-ups folded into a
+    // report, and the count of other people who reported the same incident.
+    function serverOwnedReportFields() {
+      return ['mergedInto', 'mergedAt', 'followUps', 'lastFollowUpAt',
+              'nearbyReportCount', 'nearbyUpdatedAt'];
+    }
+
     // [responses] Fields that now live on `responses`, or are derived by the
     // onResponseWritten Cloud Function. Clients can no longer write them on a
     // report (the Admin SDK still can).
@@ -765,6 +773,10 @@ service cloud.firestore {
     //    Function when it folds a duplicate report into another one, so a
     //    client can't hide a report (the app skips reports that carry it).
     //    sameIncidentAs / confirmedNewIncident stay client-writable at create.
+    //  - NEW [duplicates/clustering]: mergedAt, followUps, lastFollowUpAt,
+    //    nearbyReportCount and nearbyUpdatedAt are likewise written only by the
+    //    routing Cloud Function, so a client can neither fake a "5 people
+    //    reported this" count nor plant a follow-up on someone's report.
     match /reports/{reportId} {
       allow read: if request.auth != null && (
            request.auth.uid == resource.data.get('userID', '')
@@ -780,7 +792,7 @@ service cloud.firestore {
         && request.resource.data.get('isPrank', false) == false
         && !request.resource.data.keys().hasAny(['prankFlaggedAt', 'prankFlaggedBy'])
         // NEW [duplicates]: server-owned
-        && !request.resource.data.keys().hasAny(['mergedInto'])
+        && !request.resource.data.keys().hasAny(serverOwnedReportFields())
         // NEW (medical sharing): filed as yourself; reportedForSelf is a bool
         // and can't be claimed on a report filed on someone's behalf
         && reportCreateOwnerValid()
@@ -798,7 +810,7 @@ service cloud.firestore {
              .hasAny(['isPrank', 'prankFlaggedAt', 'prankFlaggedBy'])
         // NEW [duplicates]: server-owned
         && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['mergedInto'])
+             .hasAny(serverOwnedReportFields())
         // NEW (medical sharing): who filed the report, and whether it is about
         // them, are fixed at creation. The getReporterMedicalInfo function
         // trusts both, and `userID` also controls who can read the report.

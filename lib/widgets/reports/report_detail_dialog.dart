@@ -17,6 +17,7 @@ import '/models/reporter_account.dart';
 import '/models/service_status_summary.dart';
 import '/models/response_model.dart';
 import '/utils/app_colors.dart';
+import '/utils/duplicate_report_finder.dart';
 import '/utils/report_priority_style.dart';
 import '/utils/title_case.dart';
 import '/viewmodels/reports_viewmodel.dart';
@@ -450,6 +451,11 @@ class ReportDetailDialog extends ConsumerWidget {
           ],
         ),
       ),
+      if (report.isCorroborated || report.hasFollowUps)
+        _Card(
+          accent: report.isCorroborated,
+          child: _ReportersCard(report: report),
+        ),
       _Card(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -910,6 +916,126 @@ class _Card extends StatelessWidget {
         ),
       ),
       child: child,
+    );
+  }
+}
+
+/// Who else reported this incident, and what the same reporter added later.
+/// Both are server-written: other people's reports are only counted (never
+/// merged), while a repeat from the same reporter is folded in as a follow-up.
+class _ReportersCard extends StatelessWidget {
+  final ReportModel report;
+
+  const _ReportersCard({required this.report});
+
+  @override
+  Widget build(BuildContext context) {
+    final others = report.nearbyReportCount;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _CardTitle(
+          icon: Icons.groups_outlined,
+          title: report.isCorroborated
+              ? '${report.peopleReporting} People Reported This'
+              : 'Follow-up Reports',
+        ),
+        if (report.isCorroborated)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              '$others other ${others == 1 ? 'person' : 'people'} reported the '
+              'same kind of emergency within ${kClusterRadiusMeters.round()} m '
+              'in the last hour. Each is counted once; reports from flagged '
+              'accounts and prank reports are not counted.',
+              softWrap: true,
+              style: const TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: AppColors.text2,
+              ),
+            ),
+          ),
+        if (report.hasFollowUps) ...[
+          if (report.isCorroborated) const SizedBox(height: 10),
+          Text(
+            'More details from the same reporter (${report.followUps.length})',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: AppColors.text1,
+            ),
+          ),
+          for (final f in report.followUps)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.tableHeaderBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      [
+                        if (f.referenceNumber.isNotEmpty) f.referenceNumber,
+                        if (f.createdAt != null) _formatDate(f.createdAt!),
+                        if (f.priority != null) '${f.priority} priority',
+                      ].join(' · '),
+                      softWrap: true,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text2,
+                      ),
+                    ),
+                    if (f.description.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: SelectableText(f.description.trim()),
+                      ),
+                    if (f.additionalInformation.trim().isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: SelectableText(f.additionalInformation.trim()),
+                      ),
+                    if (!f.hasDetails)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'No written details.',
+                          style: TextStyle(fontSize: 12, color: AppColors.text3),
+                        ),
+                      ),
+                    if (f.victimCount > 0 || f.secondaryServices.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          [
+                            if (f.victimCount > 0)
+                              '${f.victimCount} '
+                                  '${f.victimCount == 1 ? 'person' : 'people'} affected',
+                            if (f.secondaryServices.isNotEmpty)
+                              'Also needs: ${f.secondaryServices.map((s) => _humanize(s.name)).join(', ')}',
+                          ].join(' · '),
+                          softWrap: true,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.text2,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ],
     );
   }
 }

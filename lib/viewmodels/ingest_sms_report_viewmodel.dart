@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/enum/emergency_type.dart';
 import '/enum/report_status.dart';
+import '/enum/report_priority.dart';
 import '/enum/report_type.dart';
 import '/models/audit/audit_action.dart';
 import '/models/audit/audit_constants.dart';
@@ -17,11 +18,12 @@ import '/providers/auth_provider.dart';
 import '/providers/reporter_directory_provider.dart';
 import '/state/ingest_sms_report_state.dart';
 import '/utils/audit/report_audit_metadata.dart';
+import '/utils/duplicate_report_finder.dart';
 import '/utils/phone_number.dart';
 import '/utils/reporter_search.dart';
 import '/utils/sms_report_helpers.dart';
 import '/viewmodels/reports_viewmodel.dart'
-    show reportRepositoryProvider, reporterRepositoryProvider;
+    show reportProvider, reportRepositoryProvider, reporterRepositoryProvider;
 
 /// Backs the "Log SMS Report" form and its minimized draft.
 ///
@@ -338,12 +340,50 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
     }
   }
 
+  // ─── Same incident? ──────────────────────────────────────────────────────
+
+  /// The reporter's earlier report that this one is probably a repeat of, or
+  /// null. Looks only at the signed-in dispatcher's live queue, which is all
+  /// the dashboard may read, and only for a linked account: the server folds a
+  /// repeat into an earlier report of the SAME account, so a guest (no
+  /// account) can never be matched.
+  ///
+  /// Call it once the form is valid (every question answered, a location).
+  ReportModel? findDuplicate() {
+    final reporter = state.matchedReporter;
+    final point = state.location;
+
+    if (reporter == null || point == null) return null;
+
+    final type =
+        ref.read(currentDispatcherProvider)?.department ?? state.emergencyType;
+    final routing = deriveSmsRouting(
+      type,
+      [for (final g in state.guidance) g.answer],
+    );
+
+    return DuplicateReportFinder.find(
+      reports: ref.read(reportProvider).reports,
+      userID: reporter.uid,
+      type: type,
+      location: point,
+      urgent: routing.priority.index >= ReportPriorityEnum.high.index,
+    );
+  }
+
   // ─── Submit ──────────────────────────────────────────────────────────────
 
   /// Builds the report from the form and writes it to `reports`. Returns the
   /// reference number on success and resets the draft. On failure it records
   /// [state.errorMessage] and rethrows, like the other ViewModel writes.
-  Future<String> submit() async {
+  ///
+  /// [sameIncidentAs] / [confirmedNewIncident] carry the dispatcher's answer
+  /// to "is this the same incident?" (see [findDuplicate]); the routing
+  /// function folds the report into that earlier one, or never does.
+  Future<String> submit({
+    String? sameIncidentAs,
+    bool confirmedNewIncident = false,
+  }) async {
     final repository = ref.read(reportRepositoryProvider);
     final audit = ref.read(auditLoggerProvider);
     final dispatcher = ref.read(currentDispatcherProvider);
@@ -435,6 +475,8 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
         reporterName: match?.fullName ?? '',
         source: 'sms',
         landmark: state.landmark.trim(),
+        sameIncidentAs: sameIncidentAs,
+        confirmedNewIncident: confirmedNewIncident,
       );
 
       final reportId = await repository.createReport(report);

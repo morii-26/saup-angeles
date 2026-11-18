@@ -5,13 +5,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/enum/verification_status.dart';
+import '/models/report_model.dart';
 import '/models/reporter_match.dart';
 import '/providers/auth_provider.dart';
 import '/providers/ingest_sms_report_provider.dart';
 import '/state/ingest_sms_report_state.dart';
 import '/utils/admin/department_style.dart';
 import '/utils/app_colors.dart';
+import '/services/clock/app_clock.dart';
 import '/utils/coordinate_input.dart';
+import '/utils/relative_time.dart';
 import '/utils/report_priority_style.dart';
 import '/utils/sms_report_helpers.dart';
 import '/utils/snackbar_helper.dart';
@@ -207,6 +210,28 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
 
     if (confirmed != true || !mounted) return;
 
+    // Same reporter, same kind of emergency, close by, recently, and the
+    // earlier report is still open: ask whether this is the same incident
+    // rather than guessing. Nothing has been filed yet, so closing the
+    // question with the X simply leaves the form as it is.
+    final existing =
+        ref.read(ingestSmsReportProvider.notifier).findDuplicate();
+    String? sameIncidentAs;
+    var confirmedNewIncident = false;
+
+    if (existing != null) {
+      final same = await showAppDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => _SameIncidentDialog(existing: existing),
+      );
+
+      if (same == null || !mounted) return;
+
+      sameIncidentAs = same ? existing.reportID : null;
+      confirmedNewIncident = !same;
+    }
+
     // Read before submitting: a successful submit resets the draft.
     final draft = ref.read(ingestSmsReportProvider);
     final alerted = deriveSmsRouting(
@@ -215,8 +240,12 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     ).secondaryServices;
 
     try {
-      final reference =
-          await ref.read(ingestSmsReportProvider.notifier).submit();
+      final reference = await ref
+          .read(ingestSmsReportProvider.notifier)
+          .submit(
+            sameIncidentAs: sameIncidentAs,
+            confirmedNewIncident: confirmedNewIncident,
+          );
 
       if (!mounted) return;
 
@@ -224,10 +253,15 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
       // pop below.
       SnackbarHelper.showSuccess(
         context,
-        alerted.isEmpty
-            ? 'SMS report $reference was saved.'
-            : 'SMS report $reference was saved. Also alerting: '
-                '${alerted.map((s) => s.label).join(', ')}.',
+        sameIncidentAs != null
+            // Folded into the earlier report by the server: it shows up there
+            // as a follow-up, not as a row of its own.
+            ? 'SMS report $reference was added to '
+                '${existing!.referenceNumber} as a follow-up.'
+            : alerted.isEmpty
+                ? 'SMS report $reference was saved.'
+                : 'SMS report $reference was saved. Also alerting: '
+                    '${alerted.map((s) => s.label).join(', ')}.',
       );
       Navigator.of(context).pop();
     } catch (_) {
@@ -1058,6 +1092,72 @@ class _ConfirmDialog extends StatelessWidget {
                       ],
                     ),
                   ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Is this the same incident?": shown when the reporter already has an open
+/// report of this type close by. Returns true for "Same incident" (the new
+/// details are added to that report), false for "New incident" (it is filed on
+/// its own and never merged), and null when closed with the X (nothing filed).
+class _SameIncidentDialog extends StatelessWidget {
+  final ReportModel existing;
+
+  const _SameIncidentDialog({required this.existing});
+
+  @override
+  Widget build(BuildContext context) {
+    final landmark = existing.landmark.trim().isNotEmpty
+        ? existing.landmark.trim()
+        : existing.locationDescription.trim();
+
+    return AppDialogShell(
+      title: 'Same incident?',
+      subtitle: 'This reporter already has an open ${existing.emergencyType.label} '
+          'report nearby. Choosing "Same incident" adds these details to that '
+          'report instead of filing a new one.',
+      icon: Icons.merge_type,
+      iconColor: AppColors.active,
+      size: AppDialogSize.standard,
+      onClose: () => Navigator.of(context).pop(),
+      actions: [
+        DialogButton.secondary(
+          label: 'New Incident',
+          icon: Icons.add_circle_outline,
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        DialogButton(
+          label: 'Same Incident',
+          icon: Icons.merge_type,
+          onPressed: () => Navigator.of(context).pop(true),
+        ),
+      ],
+      child: DialogSections(
+        children: [
+          DialogSection(
+            title: 'Earlier Report',
+            child: DialogFieldGrid(
+              children: [
+                DialogField(
+                  label: 'Reference Number',
+                  value: existing.referenceNumber,
+                  emphasize: true,
+                ),
+                DialogField(
+                  label: 'Reported',
+                  value: relativeTimeLabel(existing.createdAt, AppClock.realNow()),
+                ),
+                DialogField(
+                  label: 'Priority',
+                  value: '${priorityLabel(existing.priority)} priority',
+                ),
+                if (landmark.isNotEmpty)
+                  DialogField(label: 'Nearby Landmark', value: landmark, wide: true),
               ],
             ),
           ),

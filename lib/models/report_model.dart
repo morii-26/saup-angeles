@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '/services/clock/app_clock.dart';
 
 import 'guidance_answer_model.dart';
+import 'report_follow_up.dart';
 import 'response_model.dart';
 import 'service_status_summary.dart';
 import '/enum/emergency_type.dart';
@@ -126,6 +127,31 @@ class ReportModel {
   // [serviceStatusEntries], which adds this station's live response.
   final List<ServiceStatusSummary> publishedServiceStatuses;
 
+  // [duplicates] Set ONLY by the routing Cloud Function (firestore.rules
+  // forbids a client from writing it): the id of the earlier report from the
+  // same reporter that this one was folded into. A merged report is kept as an
+  // audit trail but is never routed, so it has no `responses` and no station
+  // sees it; its content lives on in the target's [followUps].
+  final String? mergedInto;
+
+  // [duplicates] What the reporter (or the dispatcher, in Log SMS Report) said
+  // about an earlier report when filing this one: "same incident as <id>" or
+  // "this is a new incident". Written once, at create.
+  final String? sameIncidentAs;
+  final bool confirmedNewIncident;
+
+  // [duplicates] Repeat reports from the same reporter folded into THIS report
+  // (oldest first) and when the latest one arrived. Server-written.
+  final List<ReportFollowUp> followUps;
+  final DateTime? lastFollowUpAt;
+
+  // [clustering] How many OTHER people reported the same type of incident
+  // within 300 m in the last hour (flagged accounts and prank reports are not
+  // counted). Server-written, and it only ever goes up. It never changes
+  // routing or priority; it is a signal for the dispatcher ("count + 1 people
+  // reported this"). 0 on reports that predate it or that no one corroborates.
+  final int nearbyReportCount;
+
   const ReportModel({
     required this.additionalInformation,
     this.assignedAgencyID = '',
@@ -166,6 +192,12 @@ class ReportModel {
     this.allResponses = const [],
     this.overallStatus,
     this.publishedServiceStatuses = const [],
+    this.mergedInto,
+    this.sameIncidentAs,
+    this.confirmedNewIncident = false,
+    this.followUps = const [],
+    this.lastFollowUpAt,
+    this.nearbyReportCount = 0,
   });
 
   /// False for an SMS report logged for someone with no app account
@@ -181,6 +213,20 @@ class ReportModel {
 
   /// A partner officer is paired with the assigned responder.
   bool get hasPartner => assignedPartnerID.isNotEmpty;
+
+  /// Folded into an earlier report (see [mergedInto]). Never shown as an
+  /// incident of its own.
+  bool get isMerged => mergedInto != null;
+
+  /// Repeat reports from the same reporter were added to this one.
+  bool get hasFollowUps => followUps.isNotEmpty;
+
+  /// Other people reported this incident too (see [nearbyReportCount]).
+  bool get isCorroborated => nearbyReportCount > 0;
+
+  /// Different people who reported this incident: this reporter plus the
+  /// [nearbyReportCount] others.
+  int get peopleReporting => nearbyReportCount + 1;
 
   /// The primary responder's name, falling back to their id for responses
   /// that predate stored names. '' when nobody is assigned.
@@ -249,6 +295,12 @@ class ReportModel {
       response: r,
       overallStatus: overallStatus ?? status,
       publishedServiceStatuses: publishedServiceStatuses,
+      mergedInto: mergedInto,
+      sameIncidentAs: sameIncidentAs,
+      confirmedNewIncident: confirmedNewIncident,
+      followUps: followUps,
+      lastFollowUpAt: lastFollowUpAt,
+      nearbyReportCount: nearbyReportCount,
     );
   }
 
@@ -369,7 +421,27 @@ class ReportModel {
       locationDescription: map['locationDescription'] as String? ?? '',
       publishedServiceStatuses:
           ServiceStatusSummary.parseAll(map['serviceStatuses']),
+      mergedInto: _nonEmptyString(map['mergedInto']),
+      sameIncidentAs: _nonEmptyString(map['sameIncidentAs']),
+      confirmedNewIncident: map['confirmedNewIncident'] == true,
+      followUps: ReportFollowUp.parseAll(map['followUps']),
+      lastFollowUpAt: (map['lastFollowUpAt'] as Timestamp?)?.toDate(),
+      nearbyReportCount: _nonNegativeInt(map['nearbyReportCount']),
     );
+  }
+
+  static String? _nonEmptyString(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  /// Firestore hands numbers back as int or double depending on how they were
+  /// written; a missing, odd or negative value counts as 0.
+  static int _nonNegativeInt(Object? value) {
+    if (value is! num) return 0;
+    final n = value.toInt();
+    return n < 0 ? 0 : n;
   }
 
   /// Used by updateReport(). Deliberately leaves out everything that firestore
@@ -430,6 +502,10 @@ class ReportModel {
       'contactNumber': contactNumber,
       'reporterName': reporterName,
       'isPrank': false,
+      // [duplicates] The routing function reads these two to decide whether to
+      // fold this report into the reporter's earlier one. At most one is set.
+      if (sameIncidentAs != null) 'sameIncidentAs': sameIncidentAs,
+      if (confirmedNewIncident) 'confirmedNewIncident': true,
     };
   }
 
@@ -473,6 +549,12 @@ class ReportModel {
     List<ResponseModel>? allResponses,
     ReportStatus? overallStatus,
     List<ServiceStatusSummary>? publishedServiceStatuses,
+    String? mergedInto,
+    String? sameIncidentAs,
+    bool? confirmedNewIncident,
+    List<ReportFollowUp>? followUps,
+    DateTime? lastFollowUpAt,
+    int? nearbyReportCount,
   }) {
     return ReportModel(
       additionalInformation: additionalInformation ?? this.additionalInformation,
@@ -515,6 +597,12 @@ class ReportModel {
       overallStatus: overallStatus ?? this.overallStatus,
       publishedServiceStatuses:
           publishedServiceStatuses ?? this.publishedServiceStatuses,
+      mergedInto: mergedInto ?? this.mergedInto,
+      sameIncidentAs: sameIncidentAs ?? this.sameIncidentAs,
+      confirmedNewIncident: confirmedNewIncident ?? this.confirmedNewIncident,
+      followUps: followUps ?? this.followUps,
+      lastFollowUpAt: lastFollowUpAt ?? this.lastFollowUpAt,
+      nearbyReportCount: nearbyReportCount ?? this.nearbyReportCount,
     );
   }
 

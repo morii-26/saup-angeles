@@ -21,8 +21,16 @@ final globalReportRepositoryProvider = Provider<GlobalReportRepository>((ref) {
 
 /// Every report from every department, live. The single source for the
 /// Super Admin reports table and (Task 5) the global map.
+///
+/// A report that the routing function folded into an earlier one from the same
+/// reporter ([ReportModel.isMerged]) is left out: it has no response, so it
+/// would sit as "pending" forever, inflating the counts and doubling the map
+/// pin. Its details are on the target report, under its follow-ups.
 final globalReportsProvider = StreamProvider<List<ReportModel>>((ref) {
-  return ref.watch(globalReportRepositoryProvider).watchAllReports();
+  return ref
+      .watch(globalReportRepositoryProvider)
+      .watchAllReports()
+      .map((reports) => [for (final r in reports) if (!r.isMerged) r]);
 });
 
 final globalReportsViewModelProvider =
