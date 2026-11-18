@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'providers/clock_provider.dart';
 import 'providers/modal_guard_provider.dart';
 import 'providers/session_provider.dart';
-import 'widgets/common/floating_window.dart';
 import 'views/auth/auth_gate.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
@@ -35,8 +34,6 @@ void main() async {
     ),
   );
 }
-
-
 class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
@@ -46,10 +43,7 @@ class MyApp extends ConsumerWidget {
       title: 'Saup Angeles',
       debugShowCheckedModeBanner: false,
       // Tracks open dialogs so background maps can lock their gestures.
-      navigatorObservers: [
-        ref.read(modalGuardObserverProvider),
-        floatingWindowOrderObserver,
-      ],
+      navigatorObservers: [ref.read(modalGuardObserverProvider)],
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1A1A1A)),
         useMaterial3: true,

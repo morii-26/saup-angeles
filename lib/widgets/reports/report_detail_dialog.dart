@@ -32,8 +32,6 @@ import 'reporter_verification_badge.dart';
 import 'responder_selector_dialog.dart';
 import 'responder_tracking_dialog.dart';
 import '/widgets/common/app_dialog.dart';
-import '/widgets/common/floating_window.dart';
-import '/providers/floating_window_provider.dart';
 import '/widgets/common/dialog_kit.dart';
 import '/widgets/reports/responder_collaboration_sections.dart';
 import '/providers/admin/emergency_service_provider.dart';
@@ -102,14 +100,12 @@ Future<void> showReportDetailDialog(
   Map<String, String> Function(WidgetRef ref)? reporterNames,
   VoidCallback? onShowOnMap,
 }) {
-  // A floating window, not a modal: dispatchers can keep several reports open
-  // side by side, drag them around, and keep using the dashboard behind them.
-  openFloatingWindow(
-    context,
-    kind: FloatingWindowKind.reportDetail,
-    reportID: reportID,
-    width: AppDialogSize.report.resolve(context),
-    child: ReportDetailDialog(
+  // A standard modal dialog like every other one in the app: dark barrier,
+  // the dashboard behind is blocked until it is closed, and it is movable by
+  // its header (see showAppDialog).
+  return showAppDialog<void>(
+    context: context,
+    builder: (_) => ReportDetailDialog(
       reportID: reportID,
       allowDispatch: allowDispatch,
       allowPriorityEdit: allowPriorityEdit,
@@ -123,8 +119,6 @@ Future<void> showReportDetailDialog(
       onShowOnMap: onShowOnMap,
     ),
   );
-
-  return Future<void>.value();
 }
 
 /// Takes a reportID (not a ReportModel snapshot) and watches the live state,
@@ -205,7 +199,7 @@ class ReportDetailDialog extends ConsumerWidget {
         actions: [
           DialogButton(
             label: 'Close',
-            onPressed: () => closeDialogOrWindow(context),
+            onPressed: () => Navigator.of(context).pop(),
           ),
         ],
         child: const Text(
@@ -340,7 +334,7 @@ class ReportDetailDialog extends ConsumerWidget {
           label: 'Show on Map',
           icon: Icons.map_outlined,
           onPressed: () {
-            closeDialogOrWindow(context);
+            Navigator.of(context).pop();
             onShowOnMap!();
           },
         ),
@@ -752,7 +746,7 @@ class ReportDetailDialog extends ConsumerWidget {
       actions: [
         DialogButton.quiet(
           label: 'Close',
-          onPressed: () => closeDialogOrWindow(context),
+          onPressed: () => Navigator.of(context).pop(),
         ),
       ],
       child: _TwoPane(left: leftColumn, right: rightColumn),

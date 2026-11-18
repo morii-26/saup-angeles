@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '/utils/app_colors.dart';
 import 'app_dialog.dart';
-import 'floating_window.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Dialog kit
@@ -247,26 +246,19 @@ class _AppDialogShellState extends State<AppDialogShell> {
           )
         : Padding(padding: widget.bodyPadding, child: widget.child);
 
-    // Inside a floating window (Report Details, Track Responder) the shell
-    // draws window chrome instead of a Dialog: the header becomes the drag
-    // handle and the close X closes the window.
-    final window = FloatingWindowScope.maybeOf(context);
-
-    // A normal (modal) dialog is movable too: its header drags the dialog
-    // (see DialogDragHost in app_dialog.dart). Each new dialog is a new
-    // route, so it opens in front of the one behind it.
+    // Every dialog is movable: its header drags the dialog (see
+    // DialogDragHost in app_dialog.dart). Each new dialog is a new route, so
+    // it opens in front of the one behind it.
     final modalDrag = DialogDragScope.maybeOf(context);
-    final void Function(Offset delta)? onDrag = window != null
-        ? window.moveBy
-        : modalDrag == null
-            ? null
-            : (delta) {
-                final box = _frameKey.currentContext?.findRenderObject();
+    final void Function(Offset delta)? onDrag = modalDrag == null
+        ? null
+        : (delta) {
+            final box = _frameKey.currentContext?.findRenderObject();
 
-                if (box is RenderBox && box.hasSize) {
-                  modalDrag.move(delta, box.size);
-                }
-              };
+            if (box is RenderBox && box.hasSize) {
+              modalDrag.move(delta, box.size);
+            }
+          };
 
     final framed = SizedBox(
         key: _frameKey,
@@ -297,7 +289,7 @@ class _AppDialogShellState extends State<AppDialogShell> {
                 iconColor: widget.iconColor,
                 extra: widget.headerExtra,
                 closeEnabled: widget.closeEnabled,
-                onClose: widget.onClose ?? window?.close,
+                onClose: widget.onClose,
                 onDrag: onDrag,
               ),
               _hairline,
@@ -331,24 +323,6 @@ class _AppDialogShellState extends State<AppDialogShell> {
         ),
       );
 
-    if (window != null) {
-      return Material(
-        color: Colors.white,
-        elevation: window.isActive ? 18 : 4,
-        shadowColor: Colors.black87,
-        surfaceTintColor: Colors.transparent,
-        clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(
-            color: window.isActive ? AppColors.brand : AppColors.border,
-            width: window.isActive ? 1.5 : 1,
-          ),
-        ),
-        child: framed,
-      );
-    }
-
     return Dialog(
       backgroundColor: Colors.white,
       surfaceTintColor: Colors.transparent,
@@ -378,7 +352,7 @@ class _DialogHeader extends StatelessWidget {
     this.onDrag,
   });
 
-  /// Set inside a floating window or a dialog: dragging the header moves it.
+  /// Set inside a dialog: dragging the header moves it.
   final void Function(Offset delta)? onDrag;
 
   final double? maxExtraHeight;
@@ -477,7 +451,7 @@ class _DialogHeader extends StatelessWidget {
                 icon: const Icon(Icons.close, size: 22),
                 color: AppColors.text2,
                 onPressed: closeEnabled
-                    ? (onClose ?? () => closeDialogOrWindow(context))
+                    ? (onClose ?? () => Navigator.of(context).pop())
                     : null,
               ),
             ],
@@ -496,7 +470,7 @@ class _DialogHeader extends StatelessWidget {
     final drag = onDrag;
     if (drag == null) return header;
 
-    // Floating window or dialog: drag the header to move it.
+    // Drag the header to move the dialog.
     return MouseRegion(
       cursor: SystemMouseCursors.move,
       child: GestureDetector(
