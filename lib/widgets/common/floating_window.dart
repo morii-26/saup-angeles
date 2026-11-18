@@ -21,6 +21,42 @@ import '/providers/floating_window_provider.dart';
 
 OverlayEntry? _layerEntry;
 
+/// Keeps every dialog IN FRONT of the floating windows.
+///
+/// The window layer is one overlay entry. Without this, a dialog opened from
+/// a window (Assign Responder from Report Details, say) is pushed as a route
+/// but can end up BEHIND the layer. Each time a dialog or bottom sheet is
+/// pushed, the layer is moved directly beneath it, so the new dialog (and its
+/// dark backdrop) is above all windows. Opening a window afterwards raises
+/// the layer back to the top ([openFloatingWindow]), so whatever opened last
+/// is always the one in front. Attach it with MaterialApp.navigatorObservers.
+class FloatingWindowOrderObserver extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is! RawDialogRoute && route is! ModalBottomSheetRoute) return;
+
+    // The route's overlay entries are inserted after this callback, so move
+    // the layer once they exist.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final layer = _layerEntry;
+      final overlay = route.navigator?.overlay;
+
+      if (layer == null || !layer.mounted || overlay == null) return;
+      if (!route.isActive || route.overlayEntries.isEmpty) return;
+
+      final first = route.overlayEntries.first;
+
+      if (!first.mounted) return;
+
+      overlay.rearrange([layer], below: first);
+    });
+  }
+}
+
+/// The single observer instance wired into MaterialApp (see main.dart).
+final FloatingWindowOrderObserver floatingWindowOrderObserver =
+    FloatingWindowOrderObserver();
+
 /// Opens a floating window for [reportID], or brings the existing one of the
 /// same [kind] to the front.
 void openFloatingWindow(
