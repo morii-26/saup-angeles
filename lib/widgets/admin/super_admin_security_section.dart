@@ -6,7 +6,9 @@ import '/utils/app_colors.dart';
 import '/utils/input_formatters.dart';
 import '/utils/validators.dart';
 import '/widgets/admin/change_password_form.dart';
+import '/widgets/common/app_dialog.dart';
 import '/widgets/common/auth_widgets.dart';
+import '/widgets/common/dialog_kit.dart';
 import '/widgets/common/text_field.dart';
 
 /// The "Security" card on the Super Admin profile page: change the password
@@ -66,7 +68,7 @@ class SuperAdminSecuritySection extends ConsumerWidget {
               OutlinedButton.icon(
                 icon: const Icon(Icons.lock_reset_rounded, size: 18),
                 label: const Text('Change password'),
-                onPressed: () => showDialog<void>(
+                onPressed: () => showAppDialog<void>(
                   context: context,
                   builder: (dialogContext) => _DialogFrame(
                     title: 'Change password',
@@ -80,7 +82,7 @@ class SuperAdminSecuritySection extends ConsumerWidget {
               OutlinedButton.icon(
                 icon: const Icon(Icons.swap_horiz_rounded, size: 18),
                 label: const Text('Change recovery contact'),
-                onPressed: () => showDialog<void>(
+                onPressed: () => showAppDialog<void>(
                   context: context,
                   builder: (_) => _RecoveryContactDialog(ownEmail: ownEmail),
                 ),
@@ -101,24 +103,11 @@ class _DialogFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title,
-                  style: const TextStyle(
-                      fontSize: 20, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 16),
-              child,
-            ],
-          ),
-        ),
-      ),
+    return AppDialogShell(
+      title: title,
+      size: AppDialogSize.compact,
+      onClose: () => Navigator.of(context).pop(),
+      child: child,
     );
   }
 }

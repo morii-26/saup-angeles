@@ -146,30 +146,19 @@ class _ResponderSelectorDialogState
         ? 'The responder'
         : assignment.responderName;
 
-    final confirmed = await showAppDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Reassign this responder?'),
-        content: Text(
-          'Move $name from $fromLabel to $toLabel?\n\n'
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Reassign this responder?',
+      message: 'Move $name from $fromLabel to $toLabel?\n\n'
           '$fromLabel goes back to Pending with no responder'
           '${assignment.status == ReportStatus.dispatched ? ' (they are already en route)' : ''}. '
           '${assignment.partnerId.isNotEmpty ? 'Their partner officer moves with them.' : ''}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Reassign'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Reassign',
+      cancelLabel: 'Cancel',
+      tone: DialogTone.warning,
     );
 
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     try {
       await _vm.reassignToReport(

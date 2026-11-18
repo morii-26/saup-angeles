@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 import '/models/report_attachment_model.dart';
 import '/utils/app_colors.dart';
 import '/widgets/common/app_dialog.dart';
+import '/widgets/common/dialog_kit.dart';
 
 /// Renders every attachment of a report, grouped by kind:
 /// image grid (tap to enlarge), video players, audio players.
@@ -223,79 +224,72 @@ class _ImageLightboxState extends State<_ImageLightbox> {
     final image = widget.images[_index];
     final hasMany = widget.images.length > 1;
 
-    return Dialog(
-      backgroundColor: Colors.black,
-      insetPadding: const EdgeInsets.all(24),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: InteractiveViewer(
-              child: Center(
-                child: Image.network(
-                  image.url,
-                  key: ValueKey(image.url),
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) {
-                    debugPrint(
-                      'ReportMediaSection: lightbox image failed to load '
-                      '${image.url} — $error',
-                    );
-                    return const Icon(
-                      Icons.broken_image_outlined,
-                      color: Colors.white54,
-                      size: 48,
-                    );
-                  },
+    // The title bar moves the window; the picture itself pans and zooms.
+    return AppDialogShell(
+      title: hasMany
+          ? 'Photo ${_index + 1} of ${widget.images.length}'
+          : 'Photo',
+      icon: Icons.image_outlined,
+      size: AppDialogSize.wide,
+      scrollBody: false,
+      bodyPadding: EdgeInsets.zero,
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.62,
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: InteractiveViewer(
+                  child: Center(
+                    child: Image.network(
+                      image.url,
+                      key: ValueKey(image.url),
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) {
+                        debugPrint(
+                          'ReportMediaSection: lightbox image failed to load '
+                          '${image.url} — $error',
+                        );
+                        return const Icon(
+                          Icons.broken_image_outlined,
+                          color: Colors.white54,
+                          size: 48,
+                        );
+                      },
+                    ),
+                  ),
                 ),
               ),
-            ),
+              if (hasMany) ...[
+                Positioned.fill(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      tooltip: 'Previous',
+                      icon: const Icon(Icons.chevron_left,
+                          color: Colors.white, size: 32),
+                      onPressed: _index > 0 ? () => _go(-1) : null,
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      tooltip: 'Next',
+                      icon: const Icon(Icons.chevron_right,
+                          color: Colors.white, size: 32),
+                      onPressed: _index < widget.images.length - 1
+                          ? () => _go(1)
+                          : null,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
-          Positioned(
-            top: 8,
-            right: 8,
-            child: IconButton(
-              tooltip: 'Close',
-              icon: const Icon(Icons.close, color: Colors.white),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ),
-          if (hasMany) ...[
-            Positioned.fill(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: IconButton(
-                  tooltip: 'Previous',
-                  icon: const Icon(Icons.chevron_left,
-                      color: Colors.white, size: 32),
-                  onPressed: _index > 0 ? () => _go(-1) : null,
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: 'Next',
-                  icon: const Icon(Icons.chevron_right,
-                      color: Colors.white, size: 32),
-                  onPressed:
-                      _index < widget.images.length - 1 ? () => _go(1) : null,
-                ),
-              ),
-            ),
-            Positioned(
-              bottom: 12,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: Text(
-                  '${_index + 1} / ${widget.images.length}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

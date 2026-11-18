@@ -216,6 +216,7 @@ class AppDialogShell extends StatefulWidget {
 
 class _AppDialogShellState extends State<AppDialogShell> {
   final ScrollController _scroll = ScrollController();
+  final GlobalKey _frameKey = GlobalKey();
 
   @override
   void dispose() {
@@ -251,7 +252,24 @@ class _AppDialogShellState extends State<AppDialogShell> {
     // handle and the close X closes the window.
     final window = FloatingWindowScope.maybeOf(context);
 
+    // A normal (modal) dialog is movable too: its header drags the dialog
+    // (see DialogDragHost in app_dialog.dart). Each new dialog is a new
+    // route, so it opens in front of the one behind it.
+    final modalDrag = DialogDragScope.maybeOf(context);
+    final void Function(Offset delta)? onDrag = window != null
+        ? window.moveBy
+        : modalDrag == null
+            ? null
+            : (delta) {
+                final box = _frameKey.currentContext?.findRenderObject();
+
+                if (box is RenderBox && box.hasSize) {
+                  modalDrag.move(delta, box.size);
+                }
+              };
+
     final framed = SizedBox(
+        key: _frameKey,
         width: width,
         height: fixedHeight,
         child: ConstrainedBox(
@@ -280,7 +298,7 @@ class _AppDialogShellState extends State<AppDialogShell> {
                 extra: widget.headerExtra,
                 closeEnabled: widget.closeEnabled,
                 onClose: widget.onClose ?? window?.close,
-                onDrag: window?.moveBy,
+                onDrag: onDrag,
               ),
               _hairline,
               if (widget.banner != null) ...[
@@ -360,7 +378,7 @@ class _DialogHeader extends StatelessWidget {
     this.onDrag,
   });
 
-  /// Set inside a floating window: dragging the header moves the window.
+  /// Set inside a floating window or a dialog: dragging the header moves it.
   final void Function(Offset delta)? onDrag;
 
   final double? maxExtraHeight;
@@ -478,7 +496,7 @@ class _DialogHeader extends StatelessWidget {
     final drag = onDrag;
     if (drag == null) return header;
 
-    // Floating window: drag the header to move the window.
+    // Floating window or dialog: drag the header to move it.
     return MouseRegion(
       cursor: SystemMouseCursors.move,
       child: GestureDetector(

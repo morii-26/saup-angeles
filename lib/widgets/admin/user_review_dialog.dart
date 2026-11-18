@@ -604,31 +604,21 @@ class _Lightbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.black,
-      insetPadding: const EdgeInsets.all(24),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: InteractiveViewer(
-              child: Center(child: Image.network(url, fit: BoxFit.contain)),
-            ),
+    // The title bar moves the window; the picture itself pans and zooms.
+    return AppDialogShell(
+      title: title,
+      icon: Icons.image_outlined,
+      size: AppDialogSize.wide,
+      scrollBody: false,
+      bodyPadding: EdgeInsets.zero,
+      child: SizedBox(
+        height: MediaQuery.sizeOf(context).height * 0.62,
+        child: ColoredBox(
+          color: Colors.black,
+          child: InteractiveViewer(
+            child: Center(child: Image.network(url, fit: BoxFit.contain)),
           ),
-          Positioned(
-            top: 12,
-            left: 16,
-            child: Text(title, style: const TextStyle(color: Colors.white70)),
-          ),
-          Positioned(
-            top: 8,
-            right: 8,
-            child: IconButton(
-              tooltip: 'Close',
-              icon: const Icon(Icons.close, color: Colors.white),
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

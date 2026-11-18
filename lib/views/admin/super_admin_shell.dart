@@ -6,6 +6,7 @@ import '/providers/admin/super_admin_security_provider.dart';
 import '/utils/app_colors.dart';
 import '/views/admin/force_password_change_page.dart';
 import '/views/admin/super_admin_dashboard.dart';
+import '/widgets/common/dialog_kit.dart';
 
 /// What a signed-in Super Admin sees: the forced password change while the
 /// emailed password is still in use, otherwise the dashboard with a warning
@@ -57,29 +58,18 @@ class _HandoverBannerState extends ConsumerState<_HandoverBanner> {
   bool _busy = false;
 
   Future<void> _cancel() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Cancel the handover?'),
-        content: const Text(
-          'You stay the Super Admin and the new account is not created. Your '
-          'recovery contact is told. If you do not trust them, change the '
-          'recovery contact in your profile afterwards.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep it scheduled'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Cancel handover'),
-          ),
-        ],
-      ),
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Cancel the handover?',
+      message: 'You stay the Super Admin and the new account is not created. '
+          'Your recovery contact is told. If you do not trust them, change '
+          'the recovery contact in your profile afterwards.',
+      confirmLabel: 'Cancel handover',
+      cancelLabel: 'Keep it scheduled',
+      tone: DialogTone.warning,
     );
 
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _busy = true);
 
