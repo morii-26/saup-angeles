@@ -1,4 +1,5 @@
 import '/enum/emergency_type.dart';
+import '/enum/fire_type.dart';
 import '/models/forward_report_result.dart';
 import '/models/prank_flag_result.dart';
 import '/models/report_model.dart';
@@ -54,6 +55,13 @@ abstract class ReportRepository {
   /// overwrite could clobber a concurrent status/dispatch change that lands
   /// while this call is in flight.
   Future<void> updateReportPriority(String reportId, ReportPriorityEnum priority);
+
+  /// Corrects the fire type of a fire report (a dispatcher fixing a misreported
+  /// type) with a partial write of just the `fireType` field, for the same
+  /// reason as [updateReportPriority]. `fireType` lives on the shared incident
+  /// (`reports/{id}`), not on a service's `responses` document, so every
+  /// station involved sees the correction.
+  Future<void> updateReportFireType(String reportId, FireTypeEnum fireType);
 
   /// Forwards the incident to another [service] at the station [agencyId],
   /// through the `forwardReport` Cloud Function: it creates

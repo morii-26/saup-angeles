@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/enum/responder_availability.dart';
 import '/utils/app_colors.dart';
 import '/providers/dispatch_provider.dart';
 import '/providers/team_provider.dart';
@@ -155,14 +156,17 @@ class _StatusBadge extends StatelessWidget {
     }
   }
 
-/// The On Duty / Off Duty switch for one responder. It writes `isOnDuty` only;
-/// the dispatch lock (`isAvailable`) is never touched from here.
+/// The availability of one responder: exactly one of Off Duty, On Duty or On
+/// Incident ([ResponderModel.availability]) plus the On Duty / Off Duty switch.
+/// The switch writes `isOnDuty` only; the dispatch lock (`isAvailable`) is
+/// never touched from here.
 ///
-///  * Available   switch on (on duty and free to be dispatched)
-///  * Off Duty    switch off (taken out of rotation by a dispatcher)
+///  * On Duty     switch on (clocked in and free to be dispatched)
+///  * Off Duty    switch off (taken out of rotation by a dispatcher or the
+///                schedule); also shown for a deactivated account, whose switch
+///                is locked until the account is activated
 ///  * On Incident switch locked: the dispatch flow owns the lock until the
 ///                response ends
-///  * Inactive    switch locked: activate the account first
 ///
 /// A partner officer is switched the same way (it controls whether they can
 /// be paired).
@@ -202,25 +206,21 @@ class _AvailabilityCell extends ConsumerWidget {
       dispatchProvider.select((s) => s.availabilityBusy.contains(responder.id)),
     );
 
-    final String label;
-    final Color color;
+    final availability = responder.availability;
+    final label = availability.label;
     final String? lockedReason;
 
+    final color = switch (availability) {
+      ResponderAvailability.onDuty => Colors.green.shade700,
+      ResponderAvailability.onIncident => AppColors.active,
+      ResponderAvailability.offDuty => Colors.orange.shade800,
+    };
+
     if (!responder.isActive) {
-      label = 'Inactive';
-      color = Colors.grey.shade600;
-      lockedReason = 'Activate this account to change availability.';
-    } else if (responder.isOnIncident) {
-      label = 'On Incident';
-      color = AppColors.active;
-      lockedReason = 'On an incident. Available again when the response ends.';
-    } else if (responder.isDispatchable) {
-      label = 'Available';
-      color = Colors.green.shade700;
-      lockedReason = null;
+      lockedReason = 'Deactivated account. Activate it to change duty.';
+    } else if (availability == ResponderAvailability.onIncident) {
+      lockedReason = 'On an incident. On duty again when the response ends.';
     } else {
-      label = 'Off Duty';
-      color = Colors.orange.shade800;
       lockedReason = null;
     }
 
@@ -228,14 +228,14 @@ class _AvailabilityCell extends ConsumerWidget {
 
     return Tooltip(
       message: lockedReason ??
-          (responder.isDispatchable
+          (availability == ResponderAvailability.onDuty
               ? 'Tap to set off duty'
               : 'Tap to set on duty'),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Switch(
-            value: responder.isDispatchable,
+            value: availability == ResponderAvailability.onDuty,
             // null = disabled: locked, or a write for this row is running.
             onChanged: locked || busy
                 ? null
@@ -570,10 +570,20 @@ class _ResponderDataTable extends ConsumerWidget {
                   );
             },
           ),
-          const DataColumn(label: Text('AVAILABILITY')),
+          DataColumn(
+            label: const Text('AVAILABILITY'),
+            onSort: (columnIndex, ascending) {
+              ref
+                  .read(dispatchProvider.notifier)
+                  .sortResponders(
+                    columnIndex,
+                    ascending,
+                  );
+            },
+          ),
           const DataColumn(label: Text('TYPE')),
           // After TYPE on purpose: the sortable columns above keep their
-          // indexes (0 code, 1 name, 2 role, 3 status; see
+          // indexes (0 code, 1 name, 2 role, 3 status, 4 availability; see
           // filteredRespondersProvider).
           const DataColumn(label: Text('TEAM')),
           const DataColumn(label: Text('ACTIONS')),

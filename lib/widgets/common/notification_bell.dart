@@ -64,6 +64,7 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
         alert.reportId,
         allowDispatch: !resolved,
         allowPriorityEdit: !resolved,
+        allowFireTypeEdit: !resolved,
         allowExportPdf: resolved,
         allowTrackResponder: true,
         allowPrankFlag: true,

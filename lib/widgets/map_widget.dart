@@ -16,6 +16,7 @@ import '/state/map_state.dart';
 import '/enum/emergency_type.dart';
 import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
+import '/utils/map_circles.dart';
 import '/providers/selected_incident_provider.dart';
 import '/providers/admin/map_pin_provider.dart';
 import '/providers/user_pin_icon_provider.dart';
@@ -199,6 +200,13 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
                 incidentPins,
                 trackedReport,
                 responderLocation,
+              ),
+
+              // GPS accuracy of each report's pin: a translucent circle of
+              // the reported radius (see buildAccuracyCircles).
+              circles: buildAccuracyCircles(
+                widget.reports,
+                selectedId: selectedId,
               ),
               // Our own overlay buttons replace the built-in ones.
               mapToolbarEnabled: false,
@@ -456,7 +464,8 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
             title: report.referenceNumber,
             snippet:
                 '${report.emergencyType.name} • '
-                '${report.status.name}',
+                '${report.status.name}'
+                '${report.locationAccuracy == null ? '' : ' • ${formatAccuracy(report.locationAccuracy!)}'}',
           ),
           onTap: () {
             // A dispatched report is selected (so its responder is followed

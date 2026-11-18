@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '/enum/emergency_type.dart';
+import '/enum/fire_type.dart';
 import '/enum/report_status.dart';
 import '/enum/report_type.dart';
 import '/enum/police_concern_type.dart';
@@ -14,10 +15,12 @@ import '/enum/report_priority.dart';
 import '/models/prank_flag_result.dart';
 import '/models/report_model.dart';
 import '/models/reporter_account.dart';
+import '/models/reporter_snapshot.dart';
 import '/models/service_status_summary.dart';
 import '/models/response_model.dart';
 import '/utils/app_colors.dart';
 import '/utils/duplicate_report_finder.dart';
+import '/utils/map_circles.dart';
 import '/utils/report_priority_style.dart';
 import '/utils/title_case.dart';
 import '/viewmodels/reports_viewmodel.dart';
@@ -35,6 +38,7 @@ import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
 import '/widgets/reports/responder_collaboration_sections.dart';
 import '/providers/admin/emergency_service_provider.dart';
+import '/providers/auth_provider.dart';
 import '/providers/report_address_provider.dart';
 import '/providers/reporter_verification_provider.dart';
 
@@ -77,6 +81,13 @@ String policeConcernTypeLabel(PoliceConcernTypeEnum type) {
 /// `false` explicitly (it's view-only — see reports_view.dart), same as it
 /// already does for [allowDispatch].
 ///
+/// [allowFireTypeEdit] turns the "Type of Fire" field of a fire report into a
+/// dropdown so a fire dispatcher can correct a misreported type. Off by
+/// default; Live Incidents opts in. The dropdown also needs the signed-in
+/// dispatcher to belong to the fire department and the report to be unresolved,
+/// so a police / medical dispatcher who only sees a forwarded fire report, the
+/// Super Admin and the resolved-history views always get the read-only value.
+///
 /// [allowTrackResponder] adds a "Track Responder" button to the footer while
 /// the report has an assigned responder and is dispatched or on scene (see
 /// ReportModel.isResponderTrackable). Off by default: only the dispatcher
@@ -91,6 +102,7 @@ Future<void> showReportDetailDialog(
   String reportID, {
   bool allowDispatch = true,
   bool allowPriorityEdit = true,
+  bool allowFireTypeEdit = false,
   bool allowExportPdf = false,
   bool allowTrackResponder = false,
   bool allowPrankFlag = false,
@@ -109,6 +121,7 @@ Future<void> showReportDetailDialog(
       reportID: reportID,
       allowDispatch: allowDispatch,
       allowPriorityEdit: allowPriorityEdit,
+      allowFireTypeEdit: allowFireTypeEdit,
       allowExportPdf: allowExportPdf,
       allowTrackResponder: allowTrackResponder,
       allowPrankFlag: allowPrankFlag,
@@ -133,6 +146,10 @@ class ReportDetailDialog extends ConsumerWidget {
   /// When false, the "Set Priority" dropdown is replaced by a plain,
   /// read-only priority chip.
   final bool allowPriorityEdit;
+
+  /// When true, a fire dispatcher can change the "Type of Fire" of an open fire
+  /// report from a dropdown (see [showReportDetailDialog]).
+  final bool allowFireTypeEdit;
 
   /// When true, an "Export PDF" button is shown in the footer (used by the
   /// Reports tab).
@@ -174,6 +191,7 @@ class ReportDetailDialog extends ConsumerWidget {
     required this.reportID,
     this.allowDispatch = true,
     this.allowPriorityEdit = true,
+    this.allowFireTypeEdit = false,
     this.allowExportPdf = false,
     this.allowTrackResponder = false,
     this.allowPrankFlag = false,
@@ -216,13 +234,24 @@ class ReportDetailDialog extends ConsumerWidget {
         : ref
             .watch(reportProvider.select((s) => s.reporters[report.userID]))
             ?.fullName;
-    final reporterName = (storedName?.trim().isNotEmpty ?? false)
+    // Locked verified-profile snapshot first, then the live account name.
+    final lockedName = report.lockedReporterName;
+    final reporterName = lockedName != null
+        ? lockedName
+        : (storedName?.trim().isNotEmpty ?? false)
         ? storedName!
         : report.reporterName.trim().isNotEmpty
             ? report.reporterName
             : report.contactNumber.isNotEmpty
                 ? 'Guest (${report.contactNumber})'
                 : 'Unknown reporter';
+
+    // Fire type correction: only a fire-department dispatcher, only on an open
+    // fire report, only where the opening view opted in.
+    final canEditFireType = allowFireTypeEdit &&
+        report.emergencyType == EmergencyType.fire &&
+        report.status != ReportStatus.resolved &&
+        ref.watch(currentDispatcherProvider)?.department == EmergencyType.fire;
 
     // Dispatch while no responder is assigned; reassign while the response is
     // still `accepted` (before the responder app has sent them en route).
@@ -288,7 +317,14 @@ class ReportDetailDialog extends ConsumerWidget {
 
     // The reporter's own address from their profile (a different thing from
     // the incident address above). A guest / SMS reporter has no account.
-    final ({String text, bool provided}) reporterAddress = !report.hasAppUser
+    // With a snapshot the profile address is the locked one and the live
+    // account is not consulted at all, so later profile edits cannot change it.
+    final snapshot = report.reporterSnapshot;
+    final ({String text, bool provided}) reporterAddress = snapshot != null
+        ? (snapshot.address.isEmpty
+            ? (text: _notProvided, provided: false)
+            : (text: snapshot.address, provided: true))
+        : !report.hasAppUser
         ? (text: _notProvided, provided: false)
         : ref.watch(reporterAccountProvider(report.userID)).when(
               loading: () =>
@@ -408,6 +444,13 @@ class ReportDetailDialog extends ConsumerWidget {
                     selectable: true,
                     wide: true,
                   ),
+                if (hasLocation && report.locationAccuracy != null)
+                  DialogField(
+                    label: 'GPS Accuracy',
+                    value: '${formatAccuracy(report.locationAccuracy!)} '
+                        '(the pin is within this distance of the real position)',
+                    wide: true,
+                  ),
               ],
             ),
           ],
@@ -429,8 +472,11 @@ class ReportDetailDialog extends ConsumerWidget {
               spacing: 16,
               runSpacing: 12,
               children: [
-                if (report.contactNumber.trim().isNotEmpty)
-                  DialogField(label: 'Contact Number', value: report.contactNumber),
+                if (report.reporterContactNumber.trim().isNotEmpty)
+                  DialogField(
+                    label: 'Contact Number',
+                    value: report.reporterContactNumber,
+                  ),
                 DialogField(
                   label: 'Reporter Address (Registered Location)',
                   wide: true,
@@ -442,6 +488,10 @@ class ReportDetailDialog extends ConsumerWidget {
                 DialogField(label: 'User ID', value: report.userID, wide: true),
               ],
             ),
+            if (snapshot != null) ...[
+              const SizedBox(height: 12),
+              _SnapshotNote(snapshot: snapshot),
+            ],
           ],
         ),
       ),
@@ -477,10 +527,13 @@ class ReportDetailDialog extends ConsumerWidget {
                     wide: true,
                   ),
                 if (report.emergencyType == EmergencyType.fire &&
-                    report.fireType != null)
+                    (report.fireType != null || canEditFireType))
                   DialogField(
                     label: 'Type of Fire',
-                    value: report.fireType!.label,
+                    value: report.fireType?.label,
+                    valueWidget: canEditFireType
+                        ? _FireTypeEditor(report: report)
+                        : null,
                     wide: true,
                   ),
                 if (report.assignedAgencyLabel.isNotEmpty)
@@ -1752,9 +1805,130 @@ class _PrioritySelectorState extends ConsumerState<_PrioritySelector> {
   }
 }
 
+/// "Type of Fire" as a dropdown (a PopupMenuButton over every FireTypeEnum
+/// value, like the priority selector). Picking one writes only the report's
+/// `fireType` through ReportViewModel.updateFireType; the live report stream
+/// then refreshes this dialog and the tables. A report filed without a fire
+/// type shows "Not specified" until a dispatcher picks one.
+class _FireTypeEditor extends ConsumerStatefulWidget {
+  final ReportModel report;
+
+  const _FireTypeEditor({required this.report});
+
+  @override
+  ConsumerState<_FireTypeEditor> createState() => _FireTypeEditorState();
+}
+
+class _FireTypeEditorState extends ConsumerState<_FireTypeEditor> {
+  bool _saving = false;
+
+  Future<void> _change(FireTypeEnum type) async {
+    if (type == widget.report.fireType) return;
+
+    // Grab everything that needs `context`/`ref` before the first await.
+    final messenger = ScaffoldMessenger.of(context);
+    final viewModel = ref.read(reportProvider.notifier);
+
+    setState(() => _saving = true);
+
+    try {
+      await viewModel.updateFireType(widget.report.reportID, type);
+
+      messenger.showSnackBar(
+        SnackBar(content: Text('Fire type changed to ${type.label}.')),
+      );
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Failed to update the fire type.')),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = widget.report.fireType;
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: PopupMenuButton<FireTypeEnum>(
+        tooltip: 'Correct the fire type',
+        enabled: !_saving,
+        initialValue: current,
+        onSelected: _change,
+        itemBuilder: (context) => [
+          for (final type in FireTypeEnum.values)
+            PopupMenuItem(value: type, child: Text(type.label)),
+        ],
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                current?.label ?? 'Not specified',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  fontStyle: current == null ? FontStyle.italic : FontStyle.normal,
+                  color: current == null ? AppColors.text2 : AppColors.text1,
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (_saving)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              else
+                const Icon(Icons.arrow_drop_down, size: 18, color: AppColors.text2),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Picture, name and verification badge of the reporter.
 /// Shown for a reporter address that is empty, or a guest with no account.
 const _notProvided = 'Not provided';
+
+/// One-line reminder under the reporter details that name, contact number and
+/// address are the locked copy taken when the profile was verified, so a later
+/// edit of the live profile does not change this incident.
+class _SnapshotNote extends StatelessWidget {
+  final ReporterSnapshot snapshot;
+
+  const _SnapshotNote({required this.snapshot});
+
+  @override
+  Widget build(BuildContext context) {
+    final at = snapshot.verifiedAt;
+    final when = at == null ? '' : ' on ${DateFormat.yMMMd().format(at)}';
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Icon(Icons.lock_outline, size: 14, color: AppColors.text2),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            'Details locked from the verified profile$when. Later profile '
+            'edits do not change this report.',
+            style: const TextStyle(fontSize: 12, height: 1.4, color: AppColors.text2),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// The reporter's address plus a one-line reminder that it is where the
 /// reporter is registered, not where the emergency is. Missing values read

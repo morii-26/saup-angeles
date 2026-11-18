@@ -17,6 +17,7 @@ import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
 import '/utils/admin/date_format.dart';
 import '/utils/admin/department_style.dart';
+import '/utils/map_circles.dart';
 import '/utils/map_pins/pin_style.dart';
 import 'admin_report_detail_dialog.dart';
 import 'department_chip.dart';
@@ -234,6 +235,10 @@ class _GlobalIncidentMapState extends ConsumerState<GlobalIncidentMap> {
             AngelesCityBounds.maxZoom,
           ),
           mapType: s.mapType,
+
+          // GPS accuracy of each incident pin (none in Agencies mode, where
+          // `reports` is empty). Same builder as the dispatcher map.
+          circles: buildAccuracyCircles(reports, selectedId: s.selectedId),
           markers: {
             // Stations first, so incident pins draw on top of them.
             for (final st in stations)
@@ -543,7 +548,7 @@ class _InfoCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final names = ref.watch(reporterNamesProvider);
-    final reporter = names[report.userID] ?? '';
+    final reporter = report.lockedReporterName ?? names[report.userID] ?? '';
 
     return Material(
       elevation: 6,
@@ -599,6 +604,8 @@ class _InfoCard extends ConsumerWidget {
               [
                 reporter.isEmpty ? 'Unknown reporter' : reporter,
                 timeAgo(report.createdAt),
+                if (report.locationAccuracy != null)
+                  'GPS ${formatAccuracy(report.locationAccuracy!)}',
                 if (report.assignedResponderName.isNotEmpty)
                   'Responder: ${report.assignedResponderName}',
                 if (report.assignedAgencyLabel.isNotEmpty)

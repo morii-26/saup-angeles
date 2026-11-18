@@ -159,6 +159,8 @@ class GlobalReportsExportViewModel extends Notifier<ReportExportState> {
 
   /// Same fallback chain as the report detail dialog.
   static String _reporterName(ReportModel report, String? storedName) {
+    final locked = report.lockedReporterName;
+    if (locked != null) return locked;
     if (storedName != null && storedName.trim().isNotEmpty) return storedName;
     if (report.reporterName.trim().isNotEmpty) return report.reporterName;
     if (report.contactNumber.isNotEmpty) {

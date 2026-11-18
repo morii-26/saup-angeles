@@ -897,7 +897,9 @@ class _ReportRow extends ConsumerWidget {
             .watch(reportProvider.select((s) => s.reporters[report.userID]))
             ?.fullName;
 
-    final fullName = storedName?.trim() ?? '';
+    // A verified reporter's name is locked in the report's snapshot; the live
+    // account name is only the fallback for reports without one.
+    final fullName = report.lockedReporterName ?? storedName?.trim() ?? '';
     final shortId = report.userID.substring(0, min(6, report.userID.length));
     final reporterName = fullName.isNotEmpty
         ? fullName

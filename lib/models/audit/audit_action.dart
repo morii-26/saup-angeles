@@ -7,7 +7,7 @@ import 'audit_constants.dart';
 ///  * client (Flutter web): dispatcherLogin/Logout, superAdminLogin/Logout,
 ///    sessionRevoked, reportCreateSms, reportExportPdf
 ///  * server (Cloud Function triggers): reportForwarded (forwardReport
-///    callable), reportDispatch, reportPriorityUpdated,
+///    callable), reportDispatch, reportPriorityUpdated, reportFireTypeUpdated,
 ///    responseCreated, responseStatusChanged, responseAssignmentChanged,
 ///    responderCreated, userVerified, emergencyServiceCreated,
 ///    reportPrankFlagged, reportPrankUnflagged, userDeactivated,
@@ -127,6 +127,11 @@ enum AuditAction {
     'report.priority_updated',
     AuditCategory.report,
     'Priority updated',
+  ),
+  reportFireTypeUpdated(
+    'report.fire_type_updated',
+    AuditCategory.report,
+    'Fire type corrected',
   ),
   reportExportPdf('report.export_pdf', AuditCategory.report, 'PDF exported'),
   reportPrankFlagged(

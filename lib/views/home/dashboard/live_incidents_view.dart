@@ -315,6 +315,7 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
       report.reportID,
       allowTrackResponder: true,
       allowPrankFlag: true,
+      allowFireTypeEdit: true,
     );
   }
 
@@ -409,6 +410,7 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
                 report.reportID,
                 allowTrackResponder: true,
                 allowPrankFlag: true,
+                allowFireTypeEdit: true,
               );
             },
           ),

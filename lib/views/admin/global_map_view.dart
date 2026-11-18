@@ -178,7 +178,7 @@ class _ReportsPanel extends ConsumerWidget {
 
                             return _ReportTile(
                               report: r,
-                              reporter: names[r.userID] ?? '',
+                              reporter: r.lockedReporterName ?? names[r.userID] ?? '',
                               selected: r.reportID == s.selectedId,
                               onTap: () => vm.select(r.reportID),
                             );

@@ -103,6 +103,15 @@ const verificationDigest = require("./verification_digest");
 exports.staleVerificationDigest =
   verificationDigest.staleVerificationDigest;
 
+// Verified-profile snapshots: an immutable copy of the reporter's name,
+// contact number and address, locked onto their reports so later profile
+// edits cannot rewrite incident history (see verified_snapshot.js).
+const verifiedSnapshot = require("./verified_snapshot");
+
+exports.onUserVerified = verifiedSnapshot.onUserVerified;
+exports.stampReporterSnapshotOnCreate =
+  verifiedSnapshot.stampReporterSnapshotOnCreate;
+
 // Daily per-account alert once an account has been unverified for 3 days
 // (see unverified_account_alerts.js).
 const unverifiedAccountAlerts = require("./unverified_account_alerts");

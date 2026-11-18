@@ -98,7 +98,9 @@ final filteredGlobalReportsProvider = Provider<List<ReportModel>>((ref) {
           r.assignedResponderName.toLowerCase().contains(q) ||
           r.assignedPartnerName.toLowerCase().contains(q) ||
           r.assignedAgencyName.toLowerCase().contains(q) ||
-          (names[r.userID] ?? '').toLowerCase().contains(q);
+          (r.lockedReporterName ?? names[r.userID] ?? '')
+              .toLowerCase()
+              .contains(q);
     });
   }
 

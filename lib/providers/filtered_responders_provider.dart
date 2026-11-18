@@ -88,6 +88,12 @@ final filteredRespondersProvider =
         return a.isActive ? -1 : 1;
       });
       break;
+
+    case 4:
+      sorted.sort(
+        (a, b) => a.availability.sortRank.compareTo(b.availability.sortRank),
+      );
+      break;
   }
 
   if (!state.sortAscending) {

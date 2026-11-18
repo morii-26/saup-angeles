@@ -1,3 +1,4 @@
+import '/enum/responder_availability.dart';
 import '/enum/responder_role.dart';
 import '/services/clock/app_clock.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -142,6 +143,24 @@ class ResponderModel {
   /// Inactive instead.
   bool get isOffDuty =>
       isActive && !isOnIncident && (!isOnDuty || !isAvailable);
+
+  /// The one availability state shown and counted everywhere:
+  ///
+  ///  * [ResponderAvailability.offDuty]: a deactivated account, or one that is
+  ///    switched off duty (or, for old data, locked with no report), and not on
+  ///    an incident;
+  ///  * [ResponderAvailability.onIncident]: sent to an incident and not yet
+  ///    released. Checked before the duty switch, so going off duty mid-call
+  ///    does not hide the call;
+  ///  * [ResponderAvailability.onDuty]: clocked in and free. This is exactly
+  ///    [isDispatchable].
+  ResponderAvailability get availability {
+    if (!isActive) return ResponderAvailability.offDuty;
+    if (isOnIncident) return ResponderAvailability.onIncident;
+    if (isOnDuty && isAvailable) return ResponderAvailability.onDuty;
+
+    return ResponderAvailability.offDuty;
+  }
 
   /// Can be offered for a dispatch right now: an enabled account that is on
   /// duty and not already out on an incident. The dispatch transaction

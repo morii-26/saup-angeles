@@ -44,6 +44,7 @@ const AuditAction = Object.freeze({
   REPORT_FORWARDED: "report.forwarded",
   REPORT_DISPATCH: "report.dispatch",
   REPORT_PRIORITY_UPDATED: "report.priority_updated",
+  REPORT_FIRE_TYPE_UPDATED: "report.fire_type_updated",
   REPORT_EXPORT_PDF: "report.export_pdf",
   REPORT_PRANK_FLAGGED: "report.prank_flagged",
   REPORT_PRANK_UNFLAGGED: "report.prank_unflagged",

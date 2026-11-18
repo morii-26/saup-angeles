@@ -10,6 +10,7 @@ import '/models/report_model.dart';
 import '/models/response_model.dart';
 import 'report_repository.dart';
 import '/enum/emergency_type.dart';
+import '/enum/fire_type.dart';
 import '/enum/report_status.dart';
 import '/enum/report_priority.dart';
 import '/enum/report_type.dart';
@@ -453,6 +454,16 @@ class FirestoreReportRepository implements ReportRepository {
   ) async {
     await _reportsCollection.doc(reportId).update({
       'priority': priority.name,
+    });
+  }
+
+  @override
+  Future<void> updateReportFireType(
+    String reportId,
+    FireTypeEnum fireType,
+  ) async {
+    await _reportsCollection.doc(reportId).update({
+      'fireType': fireType.name,
     });
   }
 

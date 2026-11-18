@@ -3,6 +3,7 @@ import '/services/clock/app_clock.dart';
 
 import 'guidance_answer_model.dart';
 import 'report_follow_up.dart';
+import 'reporter_snapshot.dart';
 import 'response_model.dart';
 import 'service_status_summary.dart';
 import '/enum/emergency_type.dart';
@@ -152,6 +153,21 @@ class ReportModel {
   // reported this"). 0 on reports that predate it or that no one corroborates.
   final int nearbyReportCount;
 
+  // [snapshot] The reporter's name / contact number / profile address as they
+  // were when the account was verified. Server-written once and never edited
+  // (see ReporterSnapshot), so it is deliberately NOT part of toMap() or
+  // toSmsMap(): updateReport() must never touch it. Null for guests, for
+  // unverified reporters and for reports that predate snapshots.
+  final ReporterSnapshot? reporterSnapshot;
+
+  // How precise the reported position is: the GPS horizontal accuracy, in
+  // metres, as the reporting app measured it (the true position is within this
+  // distance of [location] with roughly 68% confidence). Null for reports that
+  // do not carry it (SMS reports, older app builds) or whose value is not a
+  // usable positive number. Set by the reporting app; dispatchers cannot edit
+  // it, so it is not in toMap() / toSmsMap().
+  final double? locationAccuracy;
+
   const ReportModel({
     required this.additionalInformation,
     this.assignedAgencyID = '',
@@ -198,6 +214,8 @@ class ReportModel {
     this.followUps = const [],
     this.lastFollowUpAt,
     this.nearbyReportCount = 0,
+    this.reporterSnapshot,
+    this.locationAccuracy,
   });
 
   /// False for an SMS report logged for someone with no app account
@@ -205,6 +223,25 @@ class ReportModel {
   /// action (prank strikes, reporter profile) with this; don't assume userID
   /// points at a users doc.
   bool get hasAppUser => userID.isNotEmpty;
+
+  /// The reporter's name from the locked verified-profile snapshot, or null
+  /// when there is none. Every table, dialog, map card, search and PDF prefers
+  /// this over the live `users` name, so editing a profile after verification
+  /// cannot rewrite history.
+  String? get lockedReporterName {
+    final s = reporterSnapshot;
+
+    return s != null && s.hasName ? s.fullName : null;
+  }
+
+  /// True when name / contact / address come from the locked snapshot.
+  bool get hasReporterSnapshot => reporterSnapshot != null;
+
+  /// Contact number to show: the snapshot's when one exists (even if empty,
+  /// so a number added to the profile later cannot leak in), else the number
+  /// stored on the report (SMS reports, legacy reports).
+  String get reporterContactNumber =>
+      reporterSnapshot?.contactNumber ?? contactNumber;
 
   /// A report can be exported to PDF only once it is final. Every single-
   /// report export button (dispatcher and Super Admin) keys off this, and it
@@ -301,6 +338,8 @@ class ReportModel {
       followUps: followUps,
       lastFollowUpAt: lastFollowUpAt,
       nearbyReportCount: nearbyReportCount,
+      reporterSnapshot: reporterSnapshot,
+      locationAccuracy: locationAccuracy,
     );
   }
 
@@ -427,7 +466,20 @@ class ReportModel {
       followUps: ReportFollowUp.parseAll(map['followUps']),
       lastFollowUpAt: (map['lastFollowUpAt'] as Timestamp?)?.toDate(),
       nearbyReportCount: _nonNegativeInt(map['nearbyReportCount']),
+      reporterSnapshot: ReporterSnapshot.tryParse(map['reporterSnapshot']),
+      locationAccuracy: parseLocationAccuracy(map['locationAccuracy']),
     );
+  }
+
+  /// `locationAccuracy` as stored: Firestore returns a double or an int
+  /// depending on how it was written. Anything that is not a finite number
+  /// above zero (missing, null, 0, negative, NaN, text) means "unknown".
+  static double? parseLocationAccuracy(Object? value) {
+    if (value is! num) return null;
+
+    final meters = value.toDouble();
+
+    return meters.isFinite && meters > 0 ? meters : null;
   }
 
   static String? _nonEmptyString(Object? value) {
@@ -555,6 +607,8 @@ class ReportModel {
     List<ReportFollowUp>? followUps,
     DateTime? lastFollowUpAt,
     int? nearbyReportCount,
+    ReporterSnapshot? reporterSnapshot,
+    double? locationAccuracy,
   }) {
     return ReportModel(
       additionalInformation: additionalInformation ?? this.additionalInformation,
@@ -603,6 +657,8 @@ class ReportModel {
       followUps: followUps ?? this.followUps,
       lastFollowUpAt: lastFollowUpAt ?? this.lastFollowUpAt,
       nearbyReportCount: nearbyReportCount ?? this.nearbyReportCount,
+      reporterSnapshot: reporterSnapshot ?? this.reporterSnapshot,
+      locationAccuracy: locationAccuracy ?? this.locationAccuracy,
     );
   }
 

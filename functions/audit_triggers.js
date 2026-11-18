@@ -49,7 +49,14 @@ exports.auditReportUpdated = onDocumentUpdatedWithAuthContext(
       const reprioritised =
         Boolean(after.priority) && after.priority !== before.priority;
 
-      if (!dispatched && !reprioritised) return;
+      // A dispatcher correcting a misreported fire type. Only a change between
+      // two real values counts: a report first receiving its fireType (or
+      // losing it) is not a correction.
+      const fireTypeCorrected =
+        Boolean(before.fireType) && Boolean(after.fireType) &&
+        after.fireType !== before.fireType;
+
+      if (!dispatched && !reprioritised && !fireTypeCorrected) return;
 
       const db = getFirestore();
       const actor = await resolveEventActor(event, undefined, db);
@@ -90,6 +97,17 @@ exports.auditReportUpdated = onDocumentUpdatedWithAuthContext(
             actorName: actor.actorName,
           }),
         }, {suffix: "priority", db});
+      }
+
+      if (fireTypeCorrected) {
+        await writeAudit(event, {
+          ...base,
+          action: AuditAction.REPORT_FIRE_TYPE_UPDATED,
+          metadata: reportMetadata(after, {
+            previousFireType: before.fireType,
+            actorName: actor.actorName,
+          }),
+        }, {suffix: "firetype", db});
       }
     },
 );

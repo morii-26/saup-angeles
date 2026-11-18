@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '/enum/responder_availability.dart';
 import '/models/responder_model.dart';
 import '/providers/responder_provider.dart';
 import '/providers/team_provider.dart';
@@ -137,9 +138,8 @@ class _ResponderDetailsDialogState
                   value: responder.isActive ? 'Active' : 'Inactive',
                 ),
                 DialogField(
-                  label: 'Availability (isOnDuty: ${responder.isOnDuty}, '
-                      'isAvailable: ${responder.isAvailable})',
-                  value: availability.label,
+                  label: 'Availability',
+                  value: '${availability.label} (${availability.description})',
                 ),
                 if (responder.isOnIncident)
                   DialogField(
@@ -166,17 +166,20 @@ class _ResponderDetailsDialogState
     );
   }
 
-  /// Same four states the table's Availability switch shows.
-  ({String label, DialogTone tone}) _availability(ResponderModel r) {
-    if (!r.isActive) {
-      return (label: 'Inactive', tone: DialogTone.neutral);
-    }
-    if (r.isOnIncident) {
-      return (label: 'On Incident', tone: DialogTone.info);
-    }
-    if (r.isDispatchable) {
-      return (label: 'Available', tone: DialogTone.success);
-    }
-    return (label: 'Off Duty', tone: DialogTone.warning);
+  /// The same three states the table's Availability column shows.
+  ({String label, String description, DialogTone tone}) _availability(
+    ResponderModel r,
+  ) {
+    final a = r.availability;
+
+    return (
+      label: a.label,
+      description: a.description,
+      tone: switch (a) {
+        ResponderAvailability.onDuty => DialogTone.success,
+        ResponderAvailability.onIncident => DialogTone.info,
+        ResponderAvailability.offDuty => DialogTone.warning,
+      },
+    );
   }
 }

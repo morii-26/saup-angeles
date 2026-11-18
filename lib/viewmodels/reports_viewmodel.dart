@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '/repositories/firestore_reporter_repository.dart';
 import '/repositories/reporter_repository.dart';
 import '/enum/emergency_type.dart';
+import '/enum/fire_type.dart';
 import '/enum/report_status.dart';
 import '/models/forward_report_result.dart';
 import '/enum/report_priority.dart';
@@ -296,6 +297,29 @@ class ReportViewModel extends Notifier<ReportState> {
       state = state.copyWith(errorMessage: null);
     } catch (e) {
       state = state.copyWith(errorMessage: 'Failed to update priority.');
+      rethrow;
+    }
+  }
+
+  /// Dispatcher correction of a misreported fire type. Writes only the
+  /// `fireType` field (a partial update, like [updatePriority]); the live
+  /// report stream shows the new value once it lands, in every open dialog and
+  /// table. Throws on failure so the dialog can tell the dispatcher.
+  Future<void> updateFireType(String reportId, FireTypeEnum fireType) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    try {
+      await repository.updateReportFireType(reportId, fireType);
+
+      state = state.copyWith(errorMessage: null);
+    } catch (e) {
+      state = state.copyWith(errorMessage: 'Failed to update the fire type.');
       rethrow;
     }
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '/enum/responder_availability.dart';
 import '/models/responder_model.dart';
 import '/utils/app_colors.dart';
 import '/widgets/common/dashboard_stat_card.dart';
@@ -103,10 +104,15 @@ class _ResponderSummaryCardState extends State<ResponderSummaryCard> {
   Widget _responderCards(List<ResponderModel> all) {
     final accounts = all.where((r) => !r.isPartner).toList();
 
-    final available = accounts.where((r) => r.isDispatchable).length;
-    // On an incident (dispatched), not merely switched off.
-    final onDuty = accounts.where((r) => r.isActive && r.isOnIncident).length;
-    final offDuty = accounts.where((r) => r.isOffDuty).length;
+    // The three availability states (ResponderModel.availability) cover every
+    // account exactly once, so On Duty + On Incident + Off Duty = Responders.
+    int count(ResponderAvailability a) =>
+        accounts.where((r) => r.availability == a).length;
+
+    final onDuty = count(ResponderAvailability.onDuty);
+    final onIncident = count(ResponderAvailability.onIncident);
+    final offDuty = count(ResponderAvailability.offDuty);
+    // Already inside Off Duty; shown separately because they need activating.
     final inactive = accounts.where((r) => !r.isActive).length;
 
     return DashboardStatRow(
@@ -123,17 +129,17 @@ class _ResponderSummaryCardState extends State<ResponderSummaryCard> {
           icon: Icons.check_circle_outline,
           iconBg: AppColors.successBg,
           iconColor: AppColors.success,
-          value: '$available',
-          label: 'Available',
-          note: 'Ready to dispatch',
+          value: '$onDuty',
+          label: 'On Duty',
+          note: 'Clocked in, ready to dispatch',
         ),
         DashboardStatCard(
           icon: Icons.local_shipping_outlined,
           iconBg: AppColors.activeBg,
           iconColor: AppColors.active,
-          value: '$onDuty',
-          label: 'On Duty',
-          note: 'Assigned to an incident',
+          value: '$onIncident',
+          label: 'On Incident',
+          note: 'Assigned to an active call',
         ),
         DashboardStatCard(
           icon: Icons.pause_circle_outline,
@@ -141,7 +147,7 @@ class _ResponderSummaryCardState extends State<ResponderSummaryCard> {
           iconColor: AppColors.slateLight,
           value: '$offDuty',
           label: 'Off Duty',
-          note: 'Switched off by a dispatcher',
+          note: 'Not clocked in, or deactivated',
         ),
         DashboardStatCard(
           icon: Icons.person_off_outlined,
@@ -149,7 +155,7 @@ class _ResponderSummaryCardState extends State<ResponderSummaryCard> {
           iconColor: AppColors.urgent,
           value: '$inactive',
           label: 'Inactive',
-          note: 'Deactivated accounts',
+          note: 'Deactivated (counted in Off Duty)',
         ),
       ],
     );

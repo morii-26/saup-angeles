@@ -8,8 +8,10 @@ import '/widgets/glass/glass_pieces.dart';
 
 /// Light glass card (same surface as the roster, statistics and incidents
 /// cards) listing the units that are on a call or free to dispatch
-/// (see [buildDispatchQueue]). Reads the live responders and reports; each
-/// entry's description follows the live status of its report.
+/// (see [buildDispatchQueue]). Reads the live responders, reports and teams;
+/// a team is one tile under its team name (hover for its members) and a lone
+/// responder is one tile under their own name. Each entry's description follows
+/// the live status of its report.
 class DispatchQueueCard extends ConsumerWidget {
   const DispatchQueueCard({
     super.key,
@@ -99,7 +101,7 @@ class DispatchQueueCard extends ConsumerWidget {
           if (entries == null)
             const _Note('Loading units…')
           else if (entries.isEmpty)
-            const _Note('No units are on a call or free to dispatch.')
+            const _Note('No teams or units are on a call or free to dispatch.')
           else
             for (var i = 0; i < entries.length; i++) ...[
               if (i > 0) const SizedBox(height: 12),
@@ -136,8 +138,9 @@ class _QueueTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final style = _styleFor(entry.status);
+    final icon = entry.isTeam ? Icons.groups_rounded : style.icon;
 
-    return Container(
+    final tile = Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.55),
@@ -155,7 +158,7 @@ class _QueueTile extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: style.iconBorder),
             ),
-            child: Icon(style.icon, size: 18, color: style.iconColor),
+            child: Icon(icon, size: 18, color: style.iconColor),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -175,6 +178,20 @@ class _QueueTile extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (entry.isTeam) ...[
+                      const SizedBox(width: 6),
+                      GlassPill(
+                        label: 'TEAM',
+                        size: 9,
+                        foreground: GlassColors.textMuted,
+                        background: GlassColors.pageDark,
+                        border: GlassColors.cardBorder,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                      ),
+                    ],
                     if (entry.status == DispatchQueueStatus.dispatched) ...[
                       const SizedBox(width: 6),
                       const PulseDot(
@@ -219,6 +236,11 @@ class _QueueTile extends StatelessWidget {
         ],
       ),
     );
+
+    // A team tile lists who it covers on hover.
+    if (!entry.isTeam || entry.memberNames.isEmpty) return tile;
+
+    return Tooltip(message: entry.memberNames.join('\n'), child: tile);
   }
 
   static _TileStyle _styleFor(DispatchQueueStatus status) {

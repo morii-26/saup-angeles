@@ -255,7 +255,10 @@ service cloud.firestore {
     // report, and the count of other people who reported the same incident.
     function serverOwnedReportFields() {
       return ['mergedInto', 'mergedAt', 'followUps', 'lastFollowUpAt',
-              'nearbyReportCount', 'nearbyUpdatedAt'];
+              'nearbyReportCount', 'nearbyUpdatedAt',
+              // NEW [snapshot]: the reporter's verified-profile copy is written
+              // once by the verified_snapshot Cloud Functions, never by a client.
+              'reporterSnapshot'];
     }
 
     // [responses] Fields that now live on `responses`, or are derived by the
@@ -747,13 +750,22 @@ service cloud.firestore {
         allow write: if false;
       }
 
+      // NEW [snapshot]: immutable copies of the profile taken at each approval
+      // (written only by the onUserVerified Cloud Function). Readable by Super
+      // Admins and dispatchers; nobody, the owner included, can write or delete
+      // one. Must come before the generic {sub} rule below.
+      match /verifiedSnapshots/{id} {
+        allow read: if request.auth != null && (isSuperAdmin() || isDispatcher());
+        allow write: if false;
+      }
+
       // CHANGED: was `allow read, write: if request.auth != null` (any signed-in
       // user could read and write any user's subcollections, e.g. verificationHistory).
       // Reads: the owner, Super Admins, dispatchers. Writes: the owner and Super Admins.
       match /{sub}/{subdoc=**} {
-        allow read: if request.auth != null && sub != 'consents'
+        allow read: if request.auth != null && sub != 'consents' && sub != 'verifiedSnapshots'
           && (request.auth.uid == uid || isSuperAdmin() || isDispatcher());
-        allow write: if request.auth != null && sub != 'consents'
+        allow write: if request.auth != null && sub != 'consents' && sub != 'verifiedSnapshots'
           && (request.auth.uid == uid || isSuperAdmin());
       }
     }

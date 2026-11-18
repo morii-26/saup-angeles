@@ -337,7 +337,8 @@ class _ReportRowState extends ConsumerState<_ReportRow> {
   /// then the name typed on an SMS report, then the contact number.
   String _reporterName(String? accountName) {
     final report = widget.report;
-    final fromAccount = accountName?.trim() ?? '';
+    // The locked verified-profile snapshot wins over the live account name.
+    final fromAccount = report.lockedReporterName ?? accountName?.trim() ?? '';
 
     if (fromAccount.isNotEmpty) return fromAccount;
     if (report.reporterName.trim().isNotEmpty) return report.reporterName;

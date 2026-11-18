@@ -4,7 +4,9 @@ import '/enum/report_priority.dart';
 import '/enum/report_status.dart';
 import '/models/report_model.dart';
 import '/models/responder_model.dart';
+import '/models/team_model.dart';
 import '/providers/dashboard_stats_provider.dart';
+import '/providers/team_provider.dart';
 import '/services/clock/app_clock.dart';
 import '/viewmodels/reports_viewmodel.dart';
 
@@ -146,15 +148,31 @@ class DispatchQueueEntry {
     required this.name,
     required this.detail,
     required this.status,
+    this.teamId = '',
+    this.memberNames = const [],
   });
 
+  /// The responder, or for a team entry its leader (the team's case is the
+  /// leader's case).
   final String responderId;
+
+  /// The responder's name, or the team's name for a team entry.
   final String name;
 
   /// Second line, driven by the live report status, e.g.
   /// "Dispatched • RPT-20261114-68893" or "Available • Paramedic".
   final String detail;
   final DispatchQueueStatus status;
+
+  /// `teams/{teamID}` when this entry stands for a whole team, '' for a single
+  /// responder.
+  final String teamId;
+
+  /// Team entries only: the members the entry covers (on the call, or ready to
+  /// go), leader first, for the tile's tooltip.
+  final List<String> memberNames;
+
+  bool get isTeam => teamId.isNotEmpty;
 }
 
 /// The queue bucket for a unit sent to a report whose status (as this
@@ -196,16 +214,101 @@ String dispatchQueueDetailFor(ReportStatus? reportStatus, String reference) {
 /// considered. Each description follows the live status of the report the
 /// unit is sent to, so it changes the moment the response moves from
 /// dispatched to on scene to resolved.
+///
+/// Teams ([teams], the dispatcher's own) are shown as ONE entry named after the
+/// team instead of one row per member:
+///  * on a call: the team's leader is on an incident that is the team's case
+///    (the response carries this team, or, when the report is not in the
+///    list, the leader and the member are on the same report). The entry
+///    covers every member on that report and follows its live status;
+///  * available: nobody is on a case and the leader is dispatchable, which is
+///    exactly what dispatching a team requires. It covers the dispatchable
+///    members ("3 of 4 ready").
+/// A member who is dispatched on their own (not as part of the team's case), or
+/// who is dispatchable while the team itself cannot be sent (no leader, or the
+/// leader is off duty), still appears as an individual, so nobody who is on a
+/// call or free to dispatch drops out of the queue.
 List<DispatchQueueEntry> buildDispatchQueue(
   List<ResponderModel> responders,
   List<ReportModel> reports, {
+  List<TeamModel> teams = const [],
   int limit = 4,
 }) {
   final byId = {for (final report in reports) report.reportID: report};
+  final teamsById = {for (final team in teams) team.id: team};
   final entries = <DispatchQueueEntry>[];
 
+  // Active members per known team (partner officers are never on a team).
+  final membersByTeam = <String, List<ResponderModel>>{};
+
   for (final responder in responders) {
-    if (!responder.isActive) continue;
+    if (!responder.isActive || responder.isPartner) continue;
+
+    if (teamsById.containsKey(responder.teamID)) {
+      membersByTeam.putIfAbsent(responder.teamID, () => []).add(responder);
+    }
+  }
+
+  // Responders already represented by a team entry.
+  final covered = <String>{};
+
+  for (final item in membersByTeam.entries) {
+    final team = teamsById[item.key]!;
+    final members = item.value;
+    final leader = members.where((m) => team.isLeader(m.id)).firstOrNull;
+
+    if (leader == null) continue;
+
+    if (leader.isOnIncident) {
+      final report = byId[leader.currentReportID];
+      final caseTeamId = report?.response?.teamID ?? '';
+
+      // The report is known and was dispatched to someone else's crew or to
+      // the leader alone: not a team case.
+      final isTeamCase = report == null ||
+          report.response == null ||
+          caseTeamId == team.id;
+
+      if (!isTeamCase) continue;
+
+      final onCase = members
+          .where((m) => m.isOnIncident && m.currentReportID == leader.currentReportID)
+          .toList();
+      final status = report?.status;
+
+      covered.addAll(onCase.map((m) => m.id));
+
+      entries.add(
+        DispatchQueueEntry(
+          responderId: leader.id,
+          name: team.teamName,
+          detail: '${dispatchQueueDetailFor(status, report?.referenceNumber ?? '')}'
+              ' • ${_memberCount(onCase.length)}',
+          status: dispatchQueueStatusFor(status),
+          teamId: team.id,
+          memberNames: _namesLeaderFirst(onCase, leader),
+        ),
+      );
+    } else if (leader.isDispatchable) {
+      final ready = members.where((m) => m.isDispatchable).toList();
+
+      covered.addAll(ready.map((m) => m.id));
+
+      entries.add(
+        DispatchQueueEntry(
+          responderId: leader.id,
+          name: team.teamName,
+          detail: 'Available • ${ready.length} of ${team.memberCount} ready',
+          status: DispatchQueueStatus.available,
+          teamId: team.id,
+          memberNames: _namesLeaderFirst(ready, leader),
+        ),
+      );
+    }
+  }
+
+  for (final responder in responders) {
+    if (!responder.isActive || covered.contains(responder.id)) continue;
 
     final name =
         responder.isPartner ? responder.partnerLabel : responder.fullName;
@@ -246,16 +349,36 @@ List<DispatchQueueEntry> buildDispatchQueue(
   return entries.take(limit).toList();
 }
 
-/// Null while the responders stream has not delivered yet.
+String _memberCount(int n) => n == 1 ? '1 member' : '$n members';
+
+/// "Juan Dela Cruz (Leader)", then the others by name.
+List<String> _namesLeaderFirst(
+  List<ResponderModel> members,
+  ResponderModel leader,
+) {
+  final others = members.where((m) => m.id != leader.id).toList()
+    ..sort((a, b) => a.fullName.compareTo(b.fullName));
+
+  return [
+    if (members.any((m) => m.id == leader.id)) '${leader.fullName} (Leader)',
+    for (final m in others) m.fullName,
+  ];
+}
+
+/// Null while the responders (or the first teams snapshot) have not arrived,
+/// so the queue never flashes individual members before it can group them. If
+/// the teams list itself fails to load, the queue falls back to individuals.
 final dispatchQueueProvider =
     Provider.autoDispose<List<DispatchQueueEntry>?>((ref) {
   final responders = ref.watch(departmentRespondersProvider).value;
+  final teamsLoading = ref.watch(teamProvider.select((s) => s.isLoading));
+  final teams = ref.watch(teamProvider.select((s) => s.teams));
 
-  if (responders == null) return null;
+  if (responders == null || teamsLoading) return null;
 
   final reports = ref.watch(reportProvider.select((s) => s.reports));
 
-  return buildDispatchQueue(responders, reports);
+  return buildDispatchQueue(responders, reports, teams: teams);
 });
 
 // ─── Responders on duty ────────────────────────────────────────────────────
