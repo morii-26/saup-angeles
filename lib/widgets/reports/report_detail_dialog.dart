@@ -18,6 +18,8 @@ import '/models/reporter_account.dart';
 import '/models/reporter_snapshot.dart';
 import '/models/service_status_summary.dart';
 import '/models/response_model.dart';
+import '/repositories/responder_assignment_repository.dart'
+    show ResponderUnavailableException;
 import '/utils/app_colors.dart';
 import '/utils/duplicate_report_finder.dart';
 import '/utils/map_circles.dart';
@@ -269,6 +271,14 @@ class ReportDetailDialog extends ConsumerWidget {
     final canReopen =
         allowReopen && response != null && response.status == ReportStatus.resolved;
 
+    // Hold: park a case whose responder is needed on a higher-priority
+    // report. Resume: take it back once the responder is free again.
+    final canHold = allowDispatch &&
+        response != null &&
+        (response.status == ReportStatus.accepted ||
+            response.status == ReportStatus.dispatched);
+    final canResume = allowDispatch && response != null && response.isHeld;
+
     final canTrack = allowTrackResponder && report.isResponderTrackable;
 
     // Forward Report: only the PRIMARY service's dispatcher, while their own
@@ -393,6 +403,40 @@ class ReportDetailDialog extends ConsumerWidget {
             confirmLabel: 'Yes, Close It',
             successMessage: 'Your part of this report has been closed.',
             action: (vm) => vm.closeResponseWithoutDispatch(report.reportID),
+          ),
+        ),
+      if (canHold)
+        DialogButton.secondary(
+          label: 'Put on Hold',
+          icon: Icons.pause_circle_outline,
+          onPressed: () => _runResponseAction(
+            context,
+            ref,
+            title: 'Put this report on hold?',
+            message: 'Use this when the responder is needed on a '
+                'higher-priority report. The report is marked "On Hold" '
+                '(the responder sees it as parked on their app) and the '
+                'responder${report.hasPartner ? ' and their partner are' : ' is'} '
+                'freed up. Resume it when they are free.',
+            confirmLabel: 'Yes, Put on Hold',
+            successMessage: 'The report is on hold.',
+            action: (vm) => vm.holdResponse(report.reportID),
+          ),
+        ),
+      if (canResume)
+        DialogButton(
+          label: 'Resume This Report',
+          icon: Icons.play_circle_outline,
+          onPressed: () => _runResponseAction(
+            context,
+            ref,
+            title: 'Resume this report?',
+            message: 'The report goes back to where it was before the hold '
+                'and the assigned responder is locked to it again. A '
+                'partner officer has to be paired again.',
+            confirmLabel: 'Yes, Resume',
+            successMessage: 'The report has been resumed.',
+            action: (vm) => vm.resumeResponse(report.reportID),
           ),
         ),
       if (canReopen)
@@ -545,6 +589,13 @@ class ReportDetailDialog extends ConsumerWidget {
                   label: 'Reported On',
                   value: _formatDate(report.createdAt),
                 ),
+                // SMS reports only: when the reporter's phone wrote the text
+                // (the report above is dated when it was logged).
+                if (report.reportedAt != null)
+                  DialogField(
+                    label: 'SMS Sent On',
+                    value: _formatDate(report.reportedAt!),
+                  ),
                 if (report.resolvedAt != null)
                   DialogField(
                     label: 'Resolved On',
@@ -585,6 +636,20 @@ class ReportDetailDialog extends ConsumerWidget {
                 report.description,
                 emptyText: 'The reporter did not write a description.',
               ),
+            ],
+          ),
+        ),
+      // Optional, police reports: what the reporter said about the suspect.
+      if (report.suspectDescription.trim().isNotEmpty)
+        _Card(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const _CardTitle(
+                icon: Icons.person_search_outlined,
+                title: 'Suspect Information',
+              ),
+              DialogTextBlock(report.suspectDescription),
             ],
           ),
         ),
@@ -1692,6 +1757,8 @@ Future<void> _runResponseAction(
           ? successMessage
           : 'This report was already updated by someone else, so nothing was changed.'),
     ));
+  } on ResponderUnavailableException catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(e.message)));
   } catch (e) {
     debugPrint('[REPORTS] Response action failed: $e');
     messenger.showSnackBar(

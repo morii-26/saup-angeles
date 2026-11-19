@@ -9,6 +9,8 @@ import '/models/prank_flag_result.dart';
 import '/models/report_model.dart';
 import '/models/response_model.dart';
 import 'report_repository.dart';
+import 'responder_assignment_repository.dart'
+    show ResponderUnavailableException;
 import '/enum/emergency_type.dart';
 import '/enum/fire_type.dart';
 import '/enum/report_status.dart';
@@ -442,6 +444,106 @@ class FirestoreReportRepository implements ReportRepository {
         'resolvedAt': FieldValue.delete(),
         'etaSeconds': FieldValue.delete(),
         'etaDistanceMeters': FieldValue.delete(),
+      });
+      return true;
+    });
+  }
+
+  @override
+  Future<bool> holdResponse(String reportId) {
+    return _firestore.runTransaction<bool>((transaction) async {
+      final (ref, data) = await _readOwnResponse(transaction, reportId);
+
+      final status = data['status'] as String?;
+
+      // Only a response that has a responder working it (assigned or en
+      // route) is parked; once on scene the responder owns the case.
+      if (status != ReportStatus.accepted.name &&
+          status != ReportStatus.dispatched.name) {
+        return false;
+      }
+
+      final assignedTo = ResponseModel.assigneeOf(data);
+      final isTeam = ResponseModel.teamOf(data).isNotEmpty;
+
+      // A team's members are locked and freed by the Cloud Functions, so only
+      // a single responder (and partner) is released here.
+      final responder = assignedTo.isEmpty || isTeam
+          ? null
+          : await transaction.get(_firestore.collection('responders').doc(assignedTo));
+      final partner = isTeam ? null : await _readPartner(transaction, data);
+
+      _releaseResponderIfLockedTo(transaction, responder, reportId);
+      _releaseResponderIfLockedTo(transaction, partner, reportId);
+
+      // Only keys a dispatcher may write on a response (firestore.rules). The
+      // assignee stays so the case still shows on their app as "On Hold"; the
+      // partner officer is released and has to be paired again on resume.
+      transaction.update(ref, {
+        'status': ReportStatus.held.name,
+        'statusBeforeHold': status,
+        'heldAt': FieldValue.serverTimestamp(),
+        ResponseModel.partnerIdField: FieldValue.delete(),
+        ResponseModel.partnerNameField: FieldValue.delete(),
+      });
+      return true;
+    });
+  }
+
+  @override
+  Future<bool> resumeResponse(String reportId) {
+    return _firestore.runTransaction<bool>((transaction) async {
+      final (ref, data) = await _readOwnResponse(transaction, reportId);
+
+      if (data['status'] != ReportStatus.held.name) return false;
+
+      final assignedTo = ResponseModel.assigneeOf(data);
+      final isTeam = ResponseModel.teamOf(data).isNotEmpty;
+
+      final responder = assignedTo.isEmpty || isTeam
+          ? null
+          : await transaction.get(_firestore.collection('responders').doc(assignedTo));
+      final responderData = responder?.data();
+
+      // The responder may only be taken back while they are free, or locked
+      // to this very report. A lock left behind by a report that has since
+      // been resolved does not count as busy.
+      if (responder != null && responder.exists && responderData != null) {
+        final lockedTo = (responderData['currentReportID'] as String?)?.trim() ?? '';
+
+        var busy = responderData['isAvailable'] == false &&
+            lockedTo.isNotEmpty &&
+            lockedTo != reportId;
+
+        if (busy) {
+          final otherRef = _responsesCollection.doc(ResponseModel.idFor(lockedTo, department));
+          final other = await transaction.get(otherRef);
+
+          busy = other.exists && other.data()?['status'] != ReportStatus.resolved.name;
+        }
+
+        if (busy) {
+          throw const ResponderUnavailableException(
+            'That responder is still busy on another report. Resume this '
+            'one once they are free.',
+          );
+        }
+
+        transaction.update(responder.reference, {
+          'isAvailable': false,
+          'currentReportID': reportId,
+        });
+      }
+
+      final before = data['statusBeforeHold'] as String?;
+      final restored = before == ReportStatus.dispatched.name
+          ? ReportStatus.dispatched
+          : ReportStatus.accepted;
+
+      transaction.update(ref, {
+        'status': restored.name,
+        'statusBeforeHold': FieldValue.delete(),
+        'heldAt': FieldValue.delete(),
       });
       return true;
     });

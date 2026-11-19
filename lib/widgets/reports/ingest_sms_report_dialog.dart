@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/enum/emergency_type.dart';
 import '/enum/verification_status.dart';
 import '/models/report_model.dart';
 import '/models/reporter_match.dart';
@@ -54,6 +55,9 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
   late final TextEditingController _landmarkController;
   late final TextEditingController _latitudeController;
   late final TextEditingController _longitudeController;
+  late final TextEditingController _reportedAtController;
+  late final TextEditingController _accuracyController;
+  late final TextEditingController _suspectController;
 
   Timer? _lookupDebounce;
 
@@ -74,6 +78,9 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     _landmarkController = TextEditingController(text: draft.landmark);
     _latitudeController = TextEditingController(text: draft.latitudeText);
     _longitudeController = TextEditingController(text: draft.longitudeText);
+    _reportedAtController = TextEditingController(text: draft.reportedAtText);
+    _accuracyController = TextEditingController(text: draft.accuracyText);
+    _suspectController = TextEditingController(text: draft.suspectDescription);
 
     // Look the number up when the field loses focus as well as on a typing
     // pause, so tabbing onward never leaves it unchecked.
@@ -106,6 +113,9 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     _landmarkController.dispose();
     _latitudeController.dispose();
     _longitudeController.dispose();
+    _reportedAtController.dispose();
+    _accuracyController.dispose();
+    _suspectController.dispose();
     _contactFocus.dispose();
     super.dispose();
   }
@@ -377,7 +387,11 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
                 _lockable(locked, _incidentSection(state, agency)),
                 _lockable(locked, _guidanceSection(state)),
                 _lockable(locked, _locationSection(state)),
+                _lockable(locked, _smsDetailsSection(locked)),
                 _lockable(locked, _landmarkSection(locked)),
+                // Police reports only: who the reporter says did it.
+                if (state.emergencyType == EmergencyType.police)
+                  _lockable(locked, _suspectSection(locked)),
               ],
             ),
             if (missing.isNotEmpty) ...[
@@ -750,6 +764,127 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     );
   }
 
+  /// The "Date:" and "Accuracy:" lines of the SMS. Both optional: the date
+  /// is when the reporter's phone wrote the message (the report itself is
+  /// still stamped with the time it was logged), the accuracy is how close
+  /// the phone's GPS says the pin is, in metres.
+  Widget _smsDetailsSection(bool locked) {
+    final vm = ref.read(ingestSmsReportProvider.notifier);
+
+    return DialogSection(
+      icon: Icons.schedule_outlined,
+      title: 'SMS Details (Optional)',
+      description: 'Copy the Date and Accuracy lines from the text message. '
+          'The accuracy shows as a circle around the pin on the map.',
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _fieldHeader('Date and Time Sent'),
+                TextFormField(
+                  controller: _reportedAtController,
+                  enabled: !locked,
+                  keyboardType: TextInputType.datetime,
+                  onChanged: vm.setReportedAtText,
+                  decoration: _decoration('2026-11-19 14:05', locked: locked)
+                      .copyWith(
+                    suffixIcon: IconButton(
+                      tooltip: 'Pick date and time',
+                      icon: const Icon(Icons.edit_calendar_outlined, size: 20),
+                      onPressed: locked ? null : _pickReportedAt,
+                    ),
+                  ),
+                  validator: (v) => smsDateTimeError(v ?? ''),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _fieldHeader('Location Accuracy (m)'),
+                TextFormField(
+                  controller: _accuracyController,
+                  enabled: !locked,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  inputFormatters: [
+                    FilteringTextInputFormatter.allow(RegExp(r'[0-9.,±\s mM]')),
+                  ],
+                  onChanged: vm.setAccuracyText,
+                  decoration: _decoration('±12 m', locked: locked),
+                  validator: (v) => accuracyError(v ?? ''),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Date picker, then time picker, writing the same `yyyy-MM-dd HH:mm` text
+  /// the SMS carries.
+  Future<void> _pickReportedAt() async {
+    final now = AppClock.now();
+    final current = parseSmsDateTime(_reportedAtController.text) ?? now;
+
+    final date = await showDatePicker(
+      context: context,
+      initialDate: current.isAfter(now) ? now : current,
+      firstDate: DateTime(now.year - 1),
+      lastDate: now,
+    );
+
+    if (date == null || !mounted) return;
+
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(current),
+    );
+
+    if (time == null || !mounted) return;
+
+    final text = formatSmsDateTime(
+      DateTime(date.year, date.month, date.day, time.hour, time.minute),
+    );
+
+    _reportedAtController.text = text;
+    ref.read(ingestSmsReportProvider.notifier).setReportedAtText(text);
+  }
+
+  /// Optional, police reports only.
+  Widget _suspectSection(bool locked) {
+    final vm = ref.read(ingestSmsReportProvider.notifier);
+
+    return DialogSection(
+      icon: Icons.person_search_outlined,
+      title: 'Suspect (Optional)',
+      description: 'What the reporter said about the suspect: appearance, '
+          'name, clothing, vehicle, which way they went.',
+      child: TextFormField(
+        controller: _suspectController,
+        enabled: !locked,
+        minLines: 2,
+        maxLines: 4,
+        maxLength: 500,
+        onChanged: vm.setSuspectDescription,
+        decoration: _decoration(
+          'e.g. Male, black jacket, red motorcycle, headed north',
+          locked: locked,
+        ),
+      ),
+    );
+  }
+
   Widget _locationSection(IngestSmsReportState state) {
     final vm = ref.read(ingestSmsReportProvider.notifier);
     final locked = state.isReporterRestricted;
@@ -988,6 +1123,11 @@ class _ConfirmDialog extends StatelessWidget {
         : 'Guest ($contact)';
 
     final landmark = state.landmark.trim();
+    final sentAt = state.reportedAt;
+    final accuracy = state.accuracyMeters;
+    final suspect = type == EmergencyType.police
+        ? state.suspectDescription.trim()
+        : '';
     final point = state.location;
     final coordinates = point == null
         ? ''
@@ -1056,6 +1196,18 @@ class _ConfirmDialog extends StatelessWidget {
                   label: 'Location (Latitude, Longitude)',
                   value: coordinates,
                 ),
+                if (accuracy != null)
+                  DialogField(
+                    label: 'Location Accuracy',
+                    value: '±${accuracy.round()} m',
+                  ),
+                if (sentAt != null)
+                  DialogField(
+                    label: 'Date and Time Sent',
+                    value: formatSmsDateTime(sentAt),
+                  ),
+                if (suspect.isNotEmpty)
+                  DialogField(label: 'Suspect', value: suspect, wide: true),
               ],
             ),
           ),

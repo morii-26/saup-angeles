@@ -116,9 +116,10 @@ abstract class ResponderAssignmentRepository {
   /// REASSIGN TO ANOTHER REPORT: pass [fromReportId] to move a responder who
   /// is already working another of this station's reports (accepted or en
   /// route) onto [reportId], with no manual un-dispatch first. In the SAME
-  /// transaction the response on [fromReportId] drops the responder (and
-  /// their partner, who travels with them) and goes back to
-  /// `pending`, while the responder stays locked (isAvailable: false) with
+  /// transaction the response on [fromReportId] is put ON HOLD (`held`, with
+  /// the stage it was in saved as `statusBeforeHold`) and keeps its
+  /// responder, who can be taken back with a Resume. Their partner travels
+  /// with them. The responder stays locked (isAvailable: false) with
   /// `currentReportID` pointing at [reportId]. Refused when the responder is
   /// not the assignee of [fromReportId], or that report is already on scene
   /// or resolved.

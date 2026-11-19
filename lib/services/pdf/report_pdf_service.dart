@@ -650,6 +650,8 @@ class ReportPdfService {
           if (overall != null && overall != report.status)
             _row('Overall incident status', _humanize(overall.name)),
           _row('Created', _formatDate(report.createdAt)),
+          if (report.reportedAt != null)
+            _row('SMS sent', _formatDate(report.reportedAt!)),
           _row('Resolved', _formatOptional(report.resolvedAt)),
           _row('Attachments', '$fileCount file(s) on record'),
         ],
@@ -714,6 +716,8 @@ class ReportPdfService {
       _row('Address', address.isEmpty ? 'Not available' : address),
       _row('Coordinates',
           '${lat.toStringAsFixed(6)}, ${lng.toStringAsFixed(6)}'),
+      if (report.locationAccuracy != null)
+        _row('GPS accuracy', '\u00B1${report.locationAccuracy!.round()} m'),
       pw.Padding(
         padding: const pw.EdgeInsets.symmetric(vertical: _rowPadding),
         child: pw.Row(
@@ -749,6 +753,8 @@ class ReportPdfService {
     return _section('Reporter and victim details', [
       _row('Reporter', reporterName),
       _row('Reporter user ID', _orDash(report.userID)),
+      if (report.suspectDescription.trim().isNotEmpty)
+        _row('Suspect', report.suspectDescription.trim()),
       if (report.victims.isEmpty)
         _row('Victims', 'None recorded')
       else

@@ -13,6 +13,8 @@ String statusLabel(ReportStatus status) {
       return 'Dispatched';
     case ReportStatus.onScene:
       return 'On Scene';
+    case ReportStatus.held:
+      return 'On Hold';
     case ReportStatus.resolved:
       return 'Resolved';
   }
@@ -30,6 +32,8 @@ Color statusColor(ReportStatus status) {
       return const Color(0xFF4F46E5);
     case ReportStatus.onScene:
       return const Color(0xFF0F766E);
+    case ReportStatus.held:
+      return const Color(0xFF64748B);
     case ReportStatus.resolved:
       return AppColors.success;
   }

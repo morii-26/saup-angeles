@@ -45,6 +45,8 @@ String serviceStatusLabel(ReportStatus status) {
       return 'Responder on the way';
     case ReportStatus.onScene:
       return 'Responder on scene';
+    case ReportStatus.held:
+      return 'On hold (responder on a higher-priority call)';
     case ReportStatus.resolved:
       return 'Resolved';
   }
@@ -53,6 +55,7 @@ String serviceStatusLabel(ReportStatus status) {
 DialogTone serviceStatusTone(ReportStatus status) {
   switch (status) {
     case ReportStatus.pending:
+    case ReportStatus.held:
       return DialogTone.warning;
     case ReportStatus.resolved:
       return DialogTone.success;
@@ -73,6 +76,8 @@ IconData _statusIcon(ReportStatus status) {
       return Icons.local_shipping_outlined;
     case ReportStatus.onScene:
       return Icons.place_outlined;
+    case ReportStatus.held:
+      return Icons.pause_circle_outline;
     case ReportStatus.resolved:
       return Icons.done_all;
   }

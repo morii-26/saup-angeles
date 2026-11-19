@@ -50,6 +50,26 @@ abstract class ReportRepository {
   /// Returns `true` if reopened, `false` if the response wasn't resolved.
   Future<bool> reopenResponse(String reportId);
 
+  /// Puts THIS STATION'S response on hold (`held`), e.g. because its
+  /// responder is needed on a higher-priority report. Only an `accepted` or
+  /// `dispatched` response can be held. The stage it was in is saved as
+  /// `statusBeforeHold` and the time as `heldAt`. The assignee stays on the
+  /// response (the mobile app shows it as "On Hold"), but the responder and
+  /// their partner are released so they can be sent elsewhere; a team case is
+  /// left to the Cloud Functions.
+  ///
+  /// Returns `true` if held, `false` if the response wasn't accepted or
+  /// dispatched any more.
+  Future<bool> holdResponse(String reportId);
+
+  /// Resumes THIS STATION'S held response: back to the stage it was in
+  /// (`statusBeforeHold`, `accepted` when unknown) and the responder is
+  /// locked to it again. Throws [ResponderUnavailableException] while the
+  /// responder is still busy on another open report.
+  ///
+  /// Returns `true` if resumed, `false` if the response wasn't held.
+  Future<bool> resumeResponse(String reportId);
+
   /// Updates just the `priority` field via a partial write, not the whole
   /// document — same reasoning as acceptReport: a full updateReport()
   /// overwrite could clobber a concurrent status/dispatch change that lands

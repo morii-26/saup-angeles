@@ -132,6 +132,7 @@ class FirestoreNotificationRepository implements NotificationRepository {
         return NotificationEventType.resolved;
       case ReportStatus.pending:
       case ReportStatus.accepted:
+      case ReportStatus.held:
         return null;
     }
   }

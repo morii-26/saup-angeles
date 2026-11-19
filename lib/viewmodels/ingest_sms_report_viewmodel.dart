@@ -94,6 +94,15 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
   void setLongitudeText(String value) =>
       state = state.copyWith(longitudeText: value);
 
+  void setReportedAtText(String value) =>
+      state = state.copyWith(reportedAtText: value);
+
+  void setAccuracyText(String value) =>
+      state = state.copyWith(accuracyText: value);
+
+  void setSuspectDescription(String value) =>
+      state = state.copyWith(suspectDescription: value);
+
   void setCoordinates(String latitude, String longitude) => state =
       state.copyWith(latitudeText: latitude, longitudeText: longitude);
 
@@ -407,6 +416,14 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
         throw StateError('Enter a valid latitude and longitude.');
       }
 
+      // Optional extras: blank is fine, but a filled box must be readable, so
+      // a typo is never silently dropped from an emergency report.
+      final dateError = smsDateTimeError(state.reportedAtText);
+      if (dateError != null) throw StateError('Date and time: $dateError');
+
+      final accError = accuracyError(state.accuracyText);
+      if (accError != null) throw StateError('Location accuracy: $accError');
+
       if (state.contactNumber.replaceAll(RegExp(r'\D'), '').length < 7) {
         throw StateError('Enter the reporter\'s contact number.');
       }
@@ -475,6 +492,12 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
         reporterName: match?.fullName ?? '',
         source: 'sms',
         landmark: state.landmark.trim(),
+        reportedAt: state.reportedAt,
+        locationAccuracy: state.accuracyMeters,
+        // The suspect box only exists on a police report.
+        suspectDescription: type == EmergencyType.police
+            ? state.suspectDescription.trim()
+            : '',
         sameIncidentAs: sameIncidentAs,
         confirmedNewIncident: confirmedNewIncident,
       );

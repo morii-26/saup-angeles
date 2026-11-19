@@ -163,10 +163,24 @@ class ReportModel {
   // How precise the reported position is: the GPS horizontal accuracy, in
   // metres, as the reporting app measured it (the true position is within this
   // distance of [location] with roughly 68% confidence). Null for reports that
-  // do not carry it (SMS reports, older app builds) or whose value is not a
-  // usable positive number. Set by the reporting app; dispatchers cannot edit
-  // it, so it is not in toMap() / toSmsMap().
+  // do not carry it (older app builds, SMS reports whose text had no Accuracy
+  // line) or whose value is not a usable positive number. Set by the reporting
+  // app, or typed from the SMS "Accuracy:" line in Log SMS Report (the only
+  // place a dispatcher writes it, once, at create: it is in toSmsMap() but
+  // never in toMap(), so editing a report can't change it).
   final double? locationAccuracy;
+
+  // When the reporter's phone says the SMS was written (the "Date:" line of
+  // the SMS, typed in Log SMS Report). Null for app reports and for SMS
+  // reports logged without it. `createdAt` stays the time the dispatcher
+  // logged it (server time), so response-time figures are unchanged.
+  final DateTime? reportedAt;
+
+  // Optional description of the suspect (appearance, name, vehicle...) on a
+  // police report. The mobile app writes it on the report; Log SMS Report can
+  // add it to a police SMS report at create. '' when none. Written once, so
+  // it is in toSmsMap() but not toMap().
+  final String suspectDescription;
 
   const ReportModel({
     required this.additionalInformation,
@@ -216,6 +230,8 @@ class ReportModel {
     this.nearbyReportCount = 0,
     this.reporterSnapshot,
     this.locationAccuracy,
+    this.reportedAt,
+    this.suspectDescription = '',
   });
 
   /// False for an SMS report logged for someone with no app account
@@ -340,6 +356,8 @@ class ReportModel {
       nearbyReportCount: nearbyReportCount,
       reporterSnapshot: reporterSnapshot,
       locationAccuracy: locationAccuracy,
+      reportedAt: reportedAt,
+      suspectDescription: suspectDescription,
     );
   }
 
@@ -468,6 +486,8 @@ class ReportModel {
       nearbyReportCount: _nonNegativeInt(map['nearbyReportCount']),
       reporterSnapshot: ReporterSnapshot.tryParse(map['reporterSnapshot']),
       locationAccuracy: parseLocationAccuracy(map['locationAccuracy']),
+      reportedAt: (map['reportedAt'] as Timestamp?)?.toDate(),
+      suspectDescription: (map['suspectDescription'] as String?)?.trim() ?? '',
     );
   }
 
@@ -554,6 +574,10 @@ class ReportModel {
       'contactNumber': contactNumber,
       'reporterName': reporterName,
       'isPrank': false,
+      // Typed from the SMS text; each is written only when it was entered.
+      if (locationAccuracy != null) 'locationAccuracy': locationAccuracy,
+      if (reportedAt != null) 'reportedAt': Timestamp.fromDate(reportedAt!),
+      if (suspectDescription.isNotEmpty) 'suspectDescription': suspectDescription,
       // [duplicates] The routing function reads these two to decide whether to
       // fold this report into the reporter's earlier one. At most one is set.
       if (sameIncidentAs != null) 'sameIncidentAs': sameIncidentAs,
@@ -647,6 +671,8 @@ class ReportModel {
     int? nearbyReportCount,
     ReporterSnapshot? reporterSnapshot,
     double? locationAccuracy,
+    DateTime? reportedAt,
+    String? suspectDescription,
   }) {
     return ReportModel(
       additionalInformation: additionalInformation ?? this.additionalInformation,
@@ -697,6 +723,8 @@ class ReportModel {
       nearbyReportCount: nearbyReportCount ?? this.nearbyReportCount,
       reporterSnapshot: reporterSnapshot ?? this.reporterSnapshot,
       locationAccuracy: locationAccuracy ?? this.locationAccuracy,
+      reportedAt: reportedAt ?? this.reportedAt,
+      suspectDescription: suspectDescription ?? this.suspectDescription,
     );
   }
 

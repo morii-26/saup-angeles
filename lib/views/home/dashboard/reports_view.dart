@@ -247,6 +247,8 @@ class _ReportsViewState extends ConsumerState<ReportsView> {
         return 'Dispatched';
       case ReportStatus.onScene:
         return 'On Scene';
+      case ReportStatus.held:
+        return 'On Hold';
       case ReportStatus.resolved:
         return 'Resolved';
     }

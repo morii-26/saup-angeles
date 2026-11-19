@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '/enum/emergency_type.dart';
 import '/models/reporter_match.dart';
 import '/utils/coordinate_input.dart';
+import '/utils/sms_report_helpers.dart';
 
 const _noChange = Object();
 
@@ -40,6 +41,13 @@ class IngestSmsReportState {
   final String latitudeText;
   final String longitudeText;
 
+  // Optional extras copied from the SMS text, kept as typed so a draft
+  // restores exactly: the "Date:" line, the "Accuracy:" line, and (police
+  // reports only) a description of the suspect.
+  final String reportedAtText;
+  final String accuracyText;
+  final String suspectDescription;
+
   // Reporter search box (name or user ID) and its suggestions.
   final String reporterQuery;
   final List<ReporterMatch> suggestions;
@@ -74,6 +82,9 @@ class IngestSmsReportState {
     this.contactNumber = '',
     this.latitudeText = '',
     this.longitudeText = '',
+    this.reportedAtText = '',
+    this.accuracyText = '',
+    this.suspectDescription = '',
     this.reporterQuery = '',
     this.suggestions = const [],
     this.isSearching = false,
@@ -110,6 +121,12 @@ class IngestSmsReportState {
     return GeoPoint(lat, lng);
   }
 
+  /// The date and time of the SMS, or null when blank / unreadable.
+  DateTime? get reportedAt => parseSmsDateTime(reportedAtText);
+
+  /// The GPS accuracy in metres, or null when blank / unreadable.
+  double? get accuracyMeters => parseAccuracyMeters(accuracyText);
+
   /// True once anything has been entered (decides whether closing the form
   /// asks "Discard this report?").
   bool get hasContent =>
@@ -118,6 +135,9 @@ class IngestSmsReportState {
       contactNumber.trim().isNotEmpty ||
       latitudeText.trim().isNotEmpty ||
       longitudeText.trim().isNotEmpty ||
+      reportedAtText.trim().isNotEmpty ||
+      accuracyText.trim().isNotEmpty ||
+      suspectDescription.trim().isNotEmpty ||
       guidance.any((g) => g.answer != null);
 
   IngestSmsReportState copyWith({
@@ -128,6 +148,9 @@ class IngestSmsReportState {
     String? contactNumber,
     String? latitudeText,
     String? longitudeText,
+    String? reportedAtText,
+    String? accuracyText,
+    String? suspectDescription,
     String? reporterQuery,
     List<ReporterMatch>? suggestions,
     bool? isSearching,
@@ -150,6 +173,9 @@ class IngestSmsReportState {
       contactNumber: contactNumber ?? this.contactNumber,
       latitudeText: latitudeText ?? this.latitudeText,
       longitudeText: longitudeText ?? this.longitudeText,
+      reportedAtText: reportedAtText ?? this.reportedAtText,
+      accuracyText: accuracyText ?? this.accuracyText,
+      suspectDescription: suspectDescription ?? this.suspectDescription,
       reporterQuery: reporterQuery ?? this.reporterQuery,
       suggestions: suggestions ?? this.suggestions,
       isSearching: isSearching ?? this.isSearching,

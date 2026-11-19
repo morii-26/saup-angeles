@@ -79,6 +79,12 @@ class ResponseModel {
   final DateTime? acceptedAt;
   final DateTime? dispatchedAt;
   final DateTime? arrivedAt;
+
+  /// When the response was put on hold, and the stage it was in then
+  /// (`accepted` or `dispatched`). Both are set together while [status] is
+  /// `held` and cleared again on resume.
+  final DateTime? heldAt;
+  final ReportStatus? statusBeforeHold;
   final DateTime? resolvedAt;
 
   /// ETA recorded when the responder went en route (a frozen snapshot, not
@@ -117,6 +123,8 @@ class ResponseModel {
     this.acceptedAt,
     this.dispatchedAt,
     this.arrivedAt,
+    this.heldAt,
+    this.statusBeforeHold,
     this.resolvedAt,
     this.etaSeconds,
     this.etaDistanceMeters,
@@ -193,6 +201,9 @@ class ResponseModel {
   bool get hasTeam => teamID.isNotEmpty;
   bool get isOpen => status != ReportStatus.resolved;
 
+  /// Parked while its responder works a higher-priority report.
+  bool get isHeld => status == ReportStatus.held;
+
   /// A responder is assigned and this service is still live (dispatched or on
   /// scene): the only time a live position and ETA are worth showing.
   bool get isResponderTrackable =>
@@ -203,6 +214,17 @@ class ResponseModel {
   /// drop a whole response (and with it every note and file) from the stream.
   static List<dynamic> _list(Object? raw) =>
       raw is List ? List<dynamic>.from(raw) : const <dynamic>[];
+
+  /// The stored `statusBeforeHold`, or null when absent / not a real stage.
+  static ReportStatus? _stageBeforeHold(Object? raw) {
+    if (raw is! String) return null;
+
+    for (final status in ReportStatus.values) {
+      if (status.name == raw && status != ReportStatus.held) return status;
+    }
+
+    return null;
+  }
 
   /// Returns null when the service type can't be determined (neither the
   /// field nor the `{reportID}_{type}` id suffix names a known type), so the
@@ -238,6 +260,8 @@ class ResponseModel {
       acceptedAt: ts('acceptedAt'),
       dispatchedAt: ts('dispatchedAt'),
       arrivedAt: ts('arrivedAt'),
+      heldAt: ts('heldAt'),
+      statusBeforeHold: _stageBeforeHold(map['statusBeforeHold']),
       resolvedAt: ts('resolvedAt'),
       etaSeconds: (map['etaSeconds'] as num?)?.toInt(),
       etaDistanceMeters: (map['etaDistanceMeters'] as num?)?.toDouble(),

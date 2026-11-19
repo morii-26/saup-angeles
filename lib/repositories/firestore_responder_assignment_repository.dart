@@ -654,10 +654,12 @@ class FirestoreResponderAssignmentRepository
           ).toMap(Timestamp.fromDate(AppClock.realNow())),
       ];
 
-      // Reassign to another report: the report being left loses the
-      // responder and partner, and goes back to pending so it can be
-      // staffed again. One note records why. Keys are the ones firestore.rules
-      // let a dispatcher write.
+      // Reassign to another report: the report being left is put ON HOLD
+      // (the higher-priority report took precedence). It keeps its responder,
+      // so the mobile app shows it as parked and the dispatcher can Resume it
+      // when they are free; the stage it was in is saved in statusBeforeHold.
+      // The partner travels with the responder. One note records why. Keys
+      // are the ones firestore.rules let a dispatcher write.
       if (fromResponseRef != null && fromData != null) {
         final leftNotes = fromData[ResponseModel.dispatchNotesField];
 
@@ -669,23 +671,17 @@ class FirestoreResponderAssignmentRepository
               authorName: dispatcherName,
               responderID: responderId,
               responderName: responderName,
-              text: 'Responder reassigned to another incident.',
+              text: 'Put on hold: the responder was sent to a '
+                  'higher-priority incident.',
             ).toMap(Timestamp.fromDate(AppClock.realNow())),
           ],
-          // Unassigning writes null for both (the Cloud Function treats
-          // null and absent the same, but the contract says null).
-          ResponseModel.responderIdField: null,
-          ResponseModel.teamIdField: null,
-          ResponseModel.responderNameField: FieldValue.delete(),
           ResponseModel.partnerIdField: FieldValue.delete(),
           ResponseModel.partnerNameField: FieldValue.delete(),
           ResponseModel.coResponderIdsField: FieldValue.delete(),
           ResponseModel.coRespondersField: FieldValue.delete(),
-          'status': ReportStatus.pending.name,
-          'acceptedAt': FieldValue.delete(),
-          'dispatchedAt': FieldValue.delete(),
-          'etaSeconds': FieldValue.delete(),
-          'etaDistanceMeters': FieldValue.delete(),
+          'status': ReportStatus.held.name,
+          'statusBeforeHold': fromData['status'],
+          'heldAt': FieldValue.serverTimestamp(),
         });
       }
 

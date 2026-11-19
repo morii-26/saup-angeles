@@ -236,7 +236,7 @@ class FirestoreDispatchRepository implements DispatchRepository {
   }
 
   // A response is "open" until it is resolved.
-  static const _openStatuses = {'accepted', 'dispatched', 'onScene'};
+  static const _openStatuses = {'accepted', 'dispatched', 'onScene', 'held'};
 
   String _stationOf(Map<String, dynamic> data) {
     final service = (data['serviceID'] as String?)?.trim() ?? '';

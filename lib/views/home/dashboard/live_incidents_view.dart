@@ -304,6 +304,8 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
         return 'Dispatched';
       case ReportStatus.onScene:
         return 'On Scene';
+      case ReportStatus.held:
+        return 'On Hold';
       case ReportStatus.resolved:
         return 'Resolved';
     }

@@ -3,6 +3,12 @@ enum ReportStatus {
   accepted,
   dispatched,
   onScene,
+
+  /// Parked: the responder was pulled onto a higher-priority report (or the
+  /// dispatcher paused the case). The assignee stays on the response and the
+  /// stage it was in is kept in `statusBeforeHold`, so Resume restores it.
+  /// The mobile app shows these as "On Hold".
+  held,
   resolved,
 }
 

@@ -20,6 +20,7 @@ const liveReportStatuses = {
   ReportStatus.accepted,
   ReportStatus.dispatched,
   ReportStatus.onScene,
+  ReportStatus.held,
 };
 
 List<ReportModel> _newestFirst(Iterable<ReportModel> reports) {

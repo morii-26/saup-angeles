@@ -274,6 +274,54 @@ class ReportViewModel extends Notifier<ReportState> {
     }
   }
 
+  /// Puts this station's response on hold (see ReportRepository.holdResponse).
+  /// Returns `false` when it was no longer accepted or dispatched.
+  Future<bool> holdResponse(String reportId) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    try {
+      final held = await repository.holdResponse(reportId);
+
+      state = state.copyWith(errorMessage: null);
+
+      return held;
+    } catch (e) {
+      state = state.copyWith(errorMessage: 'Failed to put the report on hold.');
+      rethrow;
+    }
+  }
+
+  /// Resumes this station's held response (see
+  /// ReportRepository.resumeResponse). Returns `false` when it wasn't held
+  /// any more; throws ResponderUnavailableException while the responder is
+  /// still busy elsewhere.
+  Future<bool> resumeResponse(String reportId) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    try {
+      final resumed = await repository.resumeResponse(reportId);
+
+      state = state.copyWith(errorMessage: null);
+
+      return resumed;
+    } catch (e) {
+      state = state.copyWith(errorMessage: 'Failed to resume the report.');
+      rethrow;
+    }
+  }
+
   /// Dispatcher-adjustable priority. Writes only the `priority` field via
   /// FirestoreReportRepository.updateReportPriority (a partial update), not
   /// updateReport(), so this can't clobber a concurrent status/dispatch

@@ -121,3 +121,83 @@ ReportPriorityEnum calculateSmsPriority(
   List<bool?> answers,
 ) =>
     deriveSmsRouting(type, answers).priority;
+
+/// The `yyyy-MM-dd HH:mm` format the mobile app writes on the SMS "Date:"
+/// line (local time of the reporter's phone).
+String formatSmsDateTime(DateTime value) {
+  String two(int n) => n.toString().padLeft(2, '0');
+
+  return '${value.year.toString().padLeft(4, '0')}-${two(value.month)}-'
+      '${two(value.day)} ${two(value.hour)}:${two(value.minute)}';
+}
+
+/// Reads the date and time a dispatcher copied from the SMS "Date:" line
+/// (`2026-11-19 14:05`). Also accepts a `T` between date and time and an
+/// optional `:ss`. Null for blank text or anything that is not a real date
+/// (so `2026-02-31 10:00` is rejected rather than rolled into March).
+DateTime? parseSmsDateTime(String text) {
+  final match = RegExp(
+    r'^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$',
+  ).firstMatch(text.trim());
+
+  if (match == null) return null;
+
+  final parts = [for (var i = 1; i <= 6; i++) int.tryParse(match.group(i) ?? '0') ?? 0];
+  final value = DateTime(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]);
+
+  final roundTrips = value.year == parts[0] &&
+      value.month == parts[1] &&
+      value.day == parts[2] &&
+      value.hour == parts[3] &&
+      value.minute == parts[4];
+
+  return roundTrips ? value : null;
+}
+
+/// Validator text for the "Date and Time" box. Blank is fine (optional).
+/// [now] is injectable for tests.
+String? smsDateTimeError(String text, {DateTime? now}) {
+  if (text.trim().isEmpty) return null;
+
+  final value = parseSmsDateTime(text);
+
+  if (value == null) return 'Use the format 2026-11-19 14:05';
+
+  // A phone clock a few minutes ahead is normal; a future day is a typo.
+  final limit = (now ?? AppClock.now()).add(const Duration(minutes: 5));
+
+  if (value.isAfter(limit)) return 'That time has not happened yet.';
+
+  return null;
+}
+
+/// Reads the accuracy off the SMS "Accuracy:" line: `±12 m`, `12m`, `12.5`.
+/// Null for blank text or anything that is not a number above zero.
+double? parseAccuracyMeters(String text) {
+  final cleaned = text
+      .toLowerCase()
+      .replaceAll('±', '')
+      .replaceAll('+-', '')
+      .replaceAll(RegExp(r'meters?|metres?|m\b'), '')
+      .replaceAll(',', '.')
+      .trim();
+
+  final value = double.tryParse(cleaned);
+
+  if (value == null || !value.isFinite || value <= 0) return null;
+
+  return value;
+}
+
+/// Validator text for the "Location Accuracy" box. Blank is fine (optional).
+String? accuracyError(String text) {
+  if (text.trim().isEmpty) return null;
+
+  final value = parseAccuracyMeters(text);
+
+  if (value == null) return 'Enter the accuracy in metres, like 12';
+
+  if (value > 100000) return 'That accuracy looks too large.';
+
+  return null;
+}

@@ -471,7 +471,8 @@ service cloud.firestore {
             && request.resource.data.action in [
                  'auth.dispatcher_login', 'auth.dispatcher_logout',
                  'auth.session_revoked',
-                 'report.create_sms', 'report.export_pdf',
+                 'report.create_sms', 'report.create_walk_in',
+                 'report.export_pdf',
                  'system.clock_changed']
           )
           || (
@@ -874,8 +875,18 @@ service cloud.firestore {
       // The reporter, the assigned responder, the owning station's
       // dispatchers and Super Admins. Each of these is provable from the
       // query's own where() (userID / assignedTo / serviceID equality).
+      //
+      // NEW [walk-in]: a dispatcher or Super Admin may ASK whether a response
+      // exists yet. After "Log Walk-in Report" the app listens on
+      // responses/{reportID}_{serviceType} until the onReportCreated function
+      // writes it; for a document that doesn't exist `resource` is null and
+      // every other clause below errors, so the listener would be denied
+      // before the response appears. This reveals only that nothing exists
+      // yet (the ID is random); once it does, the clauses below decide, and a
+      // dispatcher still reads only their own station's responses.
       allow read: if request.auth != null && (
-           request.auth.uid == resource.data.get('userID', '')
+           (resource == null && (isDispatcher() || isSuperAdmin()))
+        || request.auth.uid == resource.data.get('userID', '')
         || resource.data.get('assignedTo', '') == request.auth.uid
         // [vehicle co-dispatch] a crew member sent with the primary. Provable
         // from a where('coResponderIDs', arrayContains: uid) query.
