@@ -105,7 +105,7 @@ class DashboardPage extends ConsumerWidget {
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const ClockChip(onDark: true),
+                const ClockChip(canEdit: true, onDark: true),
                 const SizedBox(width: 10),
                 const NotificationBell(onDark: true),
                 const SizedBox(width: 14),

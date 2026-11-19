@@ -14,8 +14,8 @@ import 'dialog_kit.dart';
 /// the "App date & time" dialog. Turns amber while a custom time is in use so
 /// it is never silent.
 class ClockChip extends ConsumerStatefulWidget {
-  /// True for Super Admins, who can change the shared clock. Everyone else
-  /// can open the dialog to see it but not change it.
+  /// True when the signed-in person can change the shared clock (Dispatchers
+  /// and Super Admins). Otherwise the dialog is read-only.
   const ClockChip({super.key, this.canEdit = false, this.onDark = false});
 
   final bool canEdit;
@@ -197,8 +197,31 @@ class _ClockSettingsDialogState extends ConsumerState<_ClockSettingsDialog> {
 
       setState(() {
         _saving = false;
-        _error = 'Could not save the change. Check your connection and that '
-            'you are signed in as a Super Admin.';
+        _error = 'Could not save the change. Check your connection and try '
+            'again.';
+      });
+    }
+  }
+
+  /// One click back to the server's real time, without touching the pickers.
+  Future<void> _resetToRealTime() async {
+    setState(() {
+      _mode = ClockMode.network;
+      _saving = true;
+      _error = null;
+    });
+
+    try {
+      await ref.read(clockProvider.notifier).useNetworkTime();
+
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _saving = false;
+        _error = 'Could not reset the clock. Check your connection and try '
+            'again.';
       });
     }
   }
@@ -242,6 +265,12 @@ class _ClockSettingsDialogState extends ConsumerState<_ClockSettingsDialog> {
       closeEnabled: !_saving,
       actions: widget.canEdit
           ? [
+              if (state.settings.isCustom)
+                DialogButton.quiet(
+                  label: 'Reset to real time',
+                  icon: Icons.restore_rounded,
+                  onPressed: _saving ? null : _resetToRealTime,
+                ),
               DialogButton.quiet(
                 label: 'Cancel',
                 onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -275,9 +304,9 @@ class _ClockSettingsDialogState extends ConsumerState<_ClockSettingsDialog> {
           if (!widget.canEdit)
             Text(
               state.settings.isCustom
-                  ? 'A Super Admin set a custom date and time. Every '
-                      'dashboard and the scheduled background jobs follow it '
-                      'until a Super Admin switches back to network time.'
+                  ? 'A custom date and time is set. Every dashboard and '
+                      'the scheduled background jobs follow it until it is '
+                      'switched back to network time.'
                   : 'Using the server\'s clock, so a wrong date or time on '
                       'this device does not matter.\n\n${_syncLine(state)}',
               style: const TextStyle(
@@ -349,6 +378,15 @@ class _ClockSettingsDialogState extends ConsumerState<_ClockSettingsDialog> {
                     ? 'Time moves forward from the date and time above.'
                     : 'Time stays stopped at the date and time above.',
               ),
+            ),
+          ],
+          if (widget.canEdit && isCustom) ...[
+            const SizedBox(height: 12),
+            const DialogCallout(
+              tone: DialogTone.warning,
+              message: 'This changes the date and time for every dispatcher '
+                  'and Super Admin, and for the scheduled duty-schedule and '
+                  'alert jobs. The change is recorded in the audit log.',
             ),
           ],
           if (_error != null) ...[

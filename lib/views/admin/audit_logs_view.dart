@@ -336,6 +336,7 @@ Color _categoryColor(String category) => switch (category) {
       AuditCategory.responder => const Color(0xFF2E7D32),
       AuditCategory.emergencyService => const Color(0xFFC62828),
       AuditCategory.userManagement => const Color(0xFF6A1B9A),
+      AuditCategory.system => const Color(0xFF455A64),
       _ => AppColors.text2,
     };
 

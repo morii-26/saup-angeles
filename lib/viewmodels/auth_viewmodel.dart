@@ -10,9 +10,11 @@ import '/models/session/active_session.dart';
 import '/models/session/session_messages.dart';
 import '/providers/audit_provider.dart';
 import '/providers/auth_provider.dart';
+import '/providers/login_guard_provider.dart';
 import '/providers/session_provider.dart';
 import '/state/auth_state.dart';
 import '/services/auth/auth_exceptions.dart';
+import '/utils/login_lockout.dart';
 import '/utils/validators.dart';
 
 class AuthViewModel extends Notifier<AuthState> {
@@ -70,6 +72,19 @@ class AuthViewModel extends Notifier<AuthState> {
 
     state = state.copyWith(isLoading: true);
 
+    // Brute-force guard: ask the server BEFORE the password goes anywhere.
+    // The answer is the same for any text typed, so it never reveals whether
+    // an account exists. If the server cannot be reached the try goes ahead
+    // (see LoginGuardController).
+    final guard = ref.read(loginGuardProvider.notifier);
+    final wait = await guard.beforeAttempt(cleanEmail);
+
+    if (wait > 0) {
+      state = const AuthState(isInitialized: true);
+
+      return loginLockedMessage(wait);
+    }
+
     final session = ref.read(sessionGuardProvider.notifier);
 
     // Firebase announces the new user (and loadCurrentUser() starts) before
@@ -116,9 +131,20 @@ class AuthViewModel extends Notifier<AuthState> {
       // flag set here could be read too late and the login was skipped.
       unawaited(_auditSignIn());
 
+      // A real sign-in: forget this person's failed attempts.
+      guard.afterSuccess();
+
       return null;
     } on FirebaseAuthException catch (e) {
       state = const AuthState(isInitialized: true);
+
+      // A refused password counts toward the lockout. When that was the
+      // try that triggers it, say so now instead of "incorrect password".
+      if (isCredentialFailure(e)) {
+        final lockWait = await guard.afterFailure(cleanEmail);
+
+        if (lockWait > 0) return loginLockedMessage(lockWait);
+      }
 
       return signInErrorMessage(e);
     } on AuthProfileException catch (e) {

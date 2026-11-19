@@ -5,7 +5,7 @@ import 'audit_constants.dart';
 ///
 /// Where each is written:
 ///  * client (Flutter web): dispatcherLogin/Logout, superAdminLogin/Logout,
-///    sessionRevoked, reportCreateSms, reportExportPdf
+///    sessionRevoked, reportCreateSms, reportExportPdf, clockChanged
 ///  * server (Cloud Function triggers): reportForwarded (forwardReport
 ///    callable), reportDispatch, reportPriorityUpdated, reportFireTypeUpdated,
 ///    responseCreated, responseStatusChanged, responseAssignmentChanged,
@@ -242,7 +242,15 @@ enum AuditAction {
     AuditCategory.backup,
     'Backup downloaded',
   ),
-  backupDeleted('backup.deleted', AuditCategory.backup, 'Backup deleted');
+  backupDeleted('backup.deleted', AuditCategory.backup, 'Backup deleted'),
+
+  // The shared app date and time (system/appClock), changed by a Dispatcher
+  // or a Super Admin. metadata: mode, customTime, keepRunning, previousMode.
+  clockChanged(
+    'system.clock_changed',
+    AuditCategory.system,
+    'App date & time changed',
+  );
 
   const AuditAction(this.code, this.category, this.label);
 

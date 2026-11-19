@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/providers/auth_provider.dart';
+import '/services/auth/auth_exceptions.dart';
+import '/services/auth/login_guard_service.dart';
+import '/utils/login_lockout.dart';
 
 /// A handover of the Super Admin account that the recovery contact has
 /// scheduled and the current Super Admin can still cancel.
@@ -109,15 +114,21 @@ class SuperAdminSecurityActions {
   final FirebaseAuth _auth;
   final FirebaseFunctions _functions;
 
+  /// The same brake on guessing as the sign-in form: re-typing the current
+  /// password is another place a stolen session could guess it.
+  final LoginGuardService _guard;
+
   /// The callable that sets the new password.
   final String _passwordFunction;
 
   SuperAdminSecurityActions({
     FirebaseAuth? auth,
     FirebaseFunctions? functions,
+    LoginGuardService? guard,
     String passwordFunction = 'changeSuperAdminPassword',
   })  : _auth = auth ?? FirebaseAuth.instance,
         _functions = functions ?? FirebaseFunctions.instance,
+        _guard = guard ?? LoginGuardService(),
         _passwordFunction = passwordFunction;
 
   Future<void> changePassword({
@@ -150,6 +161,16 @@ class SuperAdminSecurityActions {
       throw const SecurityActionException('You are signed out. Sign in again.');
     }
 
+    // Asked first. If the server cannot be reached the try goes ahead:
+    // Firebase Auth still throttles on its own.
+    final gate = await _guard.check(email);
+
+    if (gate != null && !gate.allowed) {
+      throw SecurityActionException(
+        loginLockedMessage(gate.retryAfterSeconds),
+      );
+    }
+
     try {
       await user.reauthenticateWithCredential(
         EmailAuthProvider.credential(email: email, password: currentPassword),
@@ -157,11 +178,23 @@ class SuperAdminSecurityActions {
 
       // The server reads the sign-in time from this fresh token.
       await user.getIdToken(true);
+
+      unawaited(_guard.clear());
     } on FirebaseAuthException catch (e) {
       if (e.code == 'too-many-requests') {
         throw const SecurityActionException(
           'Too many attempts. Wait a few minutes and try again.',
         );
+      }
+
+      if (isCredentialFailure(e)) {
+        final after = await _guard.reportFailure(email);
+
+        if (after != null && !after.allowed) {
+          throw SecurityActionException(
+            loginLockedMessage(after.retryAfterSeconds),
+          );
+        }
       }
 
       throw const SecurityActionException(

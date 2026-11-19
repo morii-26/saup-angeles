@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/models/audit/audit_action.dart';
+import '/models/audit/audit_constants.dart';
+import '/providers/audit_provider.dart';
 import '/providers/auth_provider.dart';
 import '/repositories/firestore_clock_repository.dart';
 import '/services/clock/app_clock.dart';
@@ -124,13 +127,13 @@ class ClockController extends Notifier<ClockState> {
     );
   }
 
-  /// Back to real network time, for everyone. Super Admin only (the rules
-  /// refuse anyone else).
+  /// Back to real network time, for everyone. Dispatchers and Super Admins
+  /// (the rules refuse anyone else).
   Future<void> useNetworkTime() => _save(const ClockSettings());
 
   /// Uses [when] as "now" for everyone. With [keepRunning] the clock keeps
-  /// ticking from there; otherwise it stays stopped at [when]. Super Admin
-  /// only.
+  /// ticking from there; otherwise it stays stopped at [when]. Dispatchers
+  /// and Super Admins.
   Future<void> setCustomTime(DateTime when, {required bool keepRunning}) {
     final ms = when.millisecondsSinceEpoch;
 
@@ -140,17 +143,53 @@ class ClockController extends Notifier<ClockState> {
         customOffsetMs: ms - AppClock.realNow().millisecondsSinceEpoch,
         frozenAtMs: keepRunning ? null : ms,
       ),
+      customTime: when,
     );
   }
 
   /// Resolves once the server has accepted the change. The new time shows up
   /// here through [_onSharedSettings], like on every other device.
-  Future<void> _save(ClockSettings settings) async {
+  Future<void> _save(ClockSettings settings, {DateTime? customTime}) async {
     final uid = ref.read(authStateChangesProvider).value?.uid;
 
     if (uid == null) throw StateError('Not signed in.');
 
+    final previousMode = state.settings.mode.name;
+
     await ref.read(clockRepositoryProvider).save(settings, updatedBy: uid);
+
+    _audit(settings, previousMode: previousMode, customTime: customTime);
+  }
+
+  /// One audit entry per change: the clock is shared, so who moved it matters.
+  /// Never blocks or fails the change itself.
+  void _audit(
+    ClockSettings settings, {
+    required String previousMode,
+    DateTime? customTime,
+  }) {
+    final auth = ref.read(authProvider);
+    final dispatcher = auth.user;
+    final isDispatcher = dispatcher != null;
+
+    unawaited(
+      ref.read(auditLoggerProvider).log(
+            action: AuditAction.clockChanged,
+            actorType: isDispatcher
+                ? AuditActorType.dispatcher
+                : AuditActorType.superAdmin,
+            actorName: isDispatcher ? dispatcher.fullName : auth.admin?.fullName,
+            targetId: 'appClock',
+            targetType: AuditTargetType.system,
+            metadata: {
+              'mode': settings.mode.name,
+              'previousMode': previousMode,
+              if (customTime != null)
+                'customTime': customTime.toUtc().toIso8601String(),
+              if (settings.isCustom) 'keepRunning': !settings.isFrozen,
+            },
+          ),
+    );
   }
 }
 

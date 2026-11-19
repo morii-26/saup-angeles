@@ -918,6 +918,11 @@ exports.cancelSuperAdminSuccession =
 exports.runScheduledSuccessions = successionFunctions.runScheduledSuccessions;
 
 exports.ensureCitizenProfile = accountLinks.ensureCitizenProfile;
+// Brute-force protection for web sign-in (login_guard.js).
+const loginGuard = require("./login_guard");
+exports.checkLoginAllowed = loginGuard.checkLoginAllowed;
+exports.reportFailedLogin = loginGuard.reportFailedLogin;
+exports.clearLoginAttempts = loginGuard.clearLoginAttempts;
 exports.getBootstrapStatus = bootstrapFunctions.getBootstrapStatus;
 exports.registerFirstSuperAdmin = bootstrapFunctions.registerFirstSuperAdmin;
 

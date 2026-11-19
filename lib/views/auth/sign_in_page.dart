@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/providers/auth_provider.dart';
 import '/providers/bootstrap_provider.dart';
+import '/providers/login_guard_provider.dart';
 import '/providers/session_provider.dart';
 import '/utils/app_colors.dart';
 import '/utils/input_formatters.dart';
 import '/utils/login_identifier.dart';
+import '/utils/login_lockout.dart';
 import '/utils/snackbar_helper.dart';
 import '/utils/validators.dart';
 import '/widgets/auth/super_admin_recovery_form.dart';
@@ -45,21 +47,15 @@ class _SignInPageState extends ConsumerState<SignInPage> {
   /// before the provider's isLoading flag has rebuilt the button.
   bool _submitting = false;
 
-  // Brake on guessing. Browser-side only (Firebase still throttles on its
-  // own, which is the real protection): after [_maxAttempts] failures in a
-  // row the form waits [_lockSeconds] before it accepts another try.
-  static const _maxAttempts = 5;
-  static const _lockSeconds = 30;
-  int _failedAttempts = 0;
-  DateTime? _lockedUntil;
-  Timer? _lockTimer;
+  // Brake on guessing. The server counts the wrong passwords (see
+  // loginGuardProvider) and says how long to wait; this page only shows the
+  // countdown. Waits grow with every further failure, so reloading the page
+  // does not reset anything.
+  Timer? _lockTicker;
 
-  bool get _isLocked =>
-      _lockedUntil != null && DateTime.now().isBefore(_lockedUntil!);
+  bool get _isLocked => ref.read(loginGuardProvider).isLocked;
 
-  int get _secondsLeft => _lockedUntil == null
-      ? 0
-      : (_lockedUntil!.difference(DateTime.now()).inMilliseconds / 1000).ceil();
+  int get _secondsLeft => ref.read(loginGuardProvider).secondsLeft;
 
   @override
   void initState() {
@@ -81,7 +77,7 @@ class _SignInPageState extends ConsumerState<SignInPage> {
 
   @override
   void dispose() {
-    _lockTimer?.cancel();
+    _lockTicker?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
     _emailFocus.dispose();
@@ -141,31 +137,16 @@ class _SignInPageState extends ConsumerState<SignInPage> {
     setState(() => _submitting = false);
 
     if (error != null) {
-      _registerFailure(error);
+      setState(() => _errorMessage = error);
       _passwordFocus.requestFocus();
-    } else {
-      _failedAttempts = 0;
     }
   }
 
-  void _registerFailure(String message) {
-    _failedAttempts++;
-
-    if (_failedAttempts < _maxAttempts) {
-      setState(() => _errorMessage = message);
-
-      return;
-    }
-
-    // Too many in a row: wait, counting down on the button.
-    setState(() {
-      _errorMessage = 'Too many failed attempts. Please wait '
-          '$_lockSeconds seconds, then check your email and password.';
-      _lockedUntil = DateTime.now().add(const Duration(seconds: _lockSeconds));
-    });
-
-    _lockTimer?.cancel();
-    _lockTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+  /// Re-draws once a second while locked (the button counts down), and clears
+  /// the lock message when the wait is over.
+  void _startLockTicker() {
+    _lockTicker?.cancel();
+    _lockTicker = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted) {
         timer.cancel();
 
@@ -180,11 +161,7 @@ class _SignInPageState extends ConsumerState<SignInPage> {
 
       timer.cancel();
 
-      setState(() {
-        _lockedUntil = null;
-        _failedAttempts = 0;
-        _errorMessage = null;
-      });
+      setState(() => _errorMessage = null);
     });
   }
 
@@ -200,6 +177,12 @@ class _SignInPageState extends ConsumerState<SignInPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Rebuild when the lock starts or ends, and start the countdown.
+    ref.watch(loginGuardProvider);
+    ref.listen<LoginLockState>(loginGuardProvider, (previous, next) {
+      if (next.isLocked) _startLockTicker();
+    });
+
     final isLoading =
         ref.watch(authProvider.select((s) => s.isLoading)) || _submitting;
 
@@ -315,7 +298,9 @@ class _SignInPageState extends ConsumerState<SignInPage> {
             ),
             const SizedBox(height: 24),
             PrimaryButton(
-              label: _isLocked ? 'Try again in ${_secondsLeft}s' : 'Sign in',
+              label: _isLocked
+                  ? 'Try again in ${formatCountdown(_secondsLeft)}'
+                  : 'Sign in',
               isLoading: isLoading,
               // null disables the button while waiting out a lockout.
               onPressed: _isLocked ? null : _handleSignIn,

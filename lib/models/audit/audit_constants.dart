@@ -10,6 +10,7 @@ abstract final class AuditCategory {
   static const emergencyService = 'emergency_service';
   static const userManagement = 'user_management';
   static const backup = 'backup';
+  static const system = 'system';
 
   static const all = [
     auth,
@@ -19,6 +20,7 @@ abstract final class AuditCategory {
     userManagement,
     backup,
     emergency,
+    system,
   ];
 
   static String label(String category) => switch (category) {
@@ -29,6 +31,7 @@ abstract final class AuditCategory {
         userManagement => 'User management',
         backup => 'Backup & restore',
         emergency => 'Emergency (mobile)',
+        system => 'System',
         _ => category,
       };
 
@@ -58,6 +61,9 @@ abstract final class AuditCategory {
         AuditCategory.emergency =>
           'Filter logs by emergency actions reported by the mobile app, '
               'such as call or SMS fallback attempts',
+        AuditCategory.system =>
+          'Filter logs by system-wide settings changes such as the shared '
+              'app date and time being changed',
         _ => 'Filter logs by the "$category" category',
       };
 }
@@ -88,4 +94,5 @@ abstract final class AuditTargetType {
   static const user = 'user';
   static const emergencyService = 'emergency_service';
   static const backup = 'backup';
+  static const system = 'system';
 }

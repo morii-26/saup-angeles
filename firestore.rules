@@ -471,7 +471,8 @@ service cloud.firestore {
             && request.resource.data.action in [
                  'auth.dispatcher_login', 'auth.dispatcher_logout',
                  'auth.session_revoked',
-                 'report.create_sms', 'report.export_pdf']
+                 'report.create_sms', 'report.export_pdf',
+                 'system.clock_changed']
           )
           || (
             request.resource.data.actorType == 'superAdmin'
@@ -481,6 +482,7 @@ service cloud.firestore {
                  'auth.session_revoked',
                  'report.export_pdf',
                  'user.consent_limit_reset',
+                 'system.clock_changed',
                  // NEW (prank appeals): the Super Admin's "Lift lock".
                  'user.prank_lock_lifted']
           )
@@ -528,8 +530,9 @@ service cloud.firestore {
     // The shared app clock (see lib/services/clock and functions/app_clock.js).
     // Rules are additive, so this allows exactly one document inside the
     // otherwise server-only `system` collection. Dispatchers and Super
-    // Admins read it; only a Super Admin changes it, and the document can
-    // hold nothing but the clock fields.
+    // Admins both read AND change it (it is one shared clock for every
+    // dashboard; each change is written to the audit log), and the document
+    // can hold nothing but the clock fields.
     function validAppClock(data) {
       return data.keys().hasOnly(
           ['mode', 'offsetMs', 'frozenAtMs', 'updatedAt', 'updatedBy'])
@@ -542,12 +545,19 @@ service cloud.firestore {
 
     match /system/appClock {
       allow read: if isSuperAdmin() || isDispatcher();
-      allow create, update: if isSuperAdmin()
+      allow create, update: if (isSuperAdmin() || isDispatcher())
         && validAppClock(request.resource.data);
       allow delete: if false;
     }
 
     match /counters/{doc} {
+      allow read, write: if false;
+    }
+
+    // Failed sign-in counters (see functions/login_guard.js). Server only:
+    // they hold hashes, and a client that could write them could clear its
+    // own lock or lock someone else out.
+    match /loginAttempts/{doc} {
       allow read, write: if false;
     }
 
@@ -1137,6 +1147,7 @@ service cloud.firestore {
           'vehicles',    // [vehicles] has its own rule above
           'system',      // [bootstrap] server-only
           'counters',    // [login codes] server-only
+          'loginAttempts', // [sign-in brute-force guard] server-only
           'backups'      // [backup] server-written, own rule above
         ]);
     }

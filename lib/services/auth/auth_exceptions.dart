@@ -35,6 +35,21 @@ String signInErrorMessage(FirebaseAuthException error) {
   }
 }
 
+/// True for a refused password (wrong, or no such account: Firebase answers
+/// both the same way). Only these count toward a lockout. A network problem,
+/// a disabled account or Firebase's own throttling is not a wrong guess.
+bool isCredentialFailure(FirebaseAuthException error) {
+  switch (error.code) {
+    case 'user-not-found':
+    case 'wrong-password':
+    case 'invalid-credential':
+    case 'invalid-login-credentials':
+      return true;
+    default:
+      return false;
+  }
+}
+
 class AuthProfileException implements Exception {
   final String message;
 

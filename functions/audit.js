@@ -64,6 +64,9 @@ const AuditAction = Object.freeze({
   BACKUP_RESTORED: "backup.restored",
   BACKUP_DOWNLOADED: "backup.downloaded",
   BACKUP_DELETED: "backup.deleted",
+
+  // Shared app clock (written by the web app)
+  SYSTEM_CLOCK_CHANGED: "system.clock_changed",
 });
 
 const AuditCategory = Object.freeze({
@@ -74,6 +77,7 @@ const AuditCategory = Object.freeze({
   EMERGENCY_SERVICE: "emergency_service",
   USER_MANAGEMENT: "user_management",
   BACKUP: "backup",
+  SYSTEM: "system",
 });
 
 const USER_LIKE = "api_key"; // Firestore auth-context: a signed-in app user.
