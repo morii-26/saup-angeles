@@ -31,13 +31,25 @@ class ResponseProgressTracker extends StatelessWidget {
   /// document has no creation time of its own.
   final DateTime? reportedAt;
 
-  static const _steps = ReportStatus.values;
+  /// The five milestones on the bar. `held` is deliberately NOT one of them:
+  /// it is a pause, not a stage, so it is shown as a badge on the stage the
+  /// response was parked at (see [ResponseModel.statusBeforeHold]).
+  static const _steps = [
+    ReportStatus.pending,
+    ReportStatus.accepted,
+    ReportStatus.dispatched,
+    ReportStatus.onScene,
+    ReportStatus.resolved,
+  ];
+
+  static const _holdColor = Color(0xFFB45309);
 
   static String _label(ReportStatus status) => switch (status) {
         ReportStatus.pending => 'Pending',
         ReportStatus.accepted => 'Accepted',
         ReportStatus.dispatched => 'Dispatched',
         ReportStatus.onScene => 'On Scene',
+        ReportStatus.held => 'On Hold',
         ReportStatus.resolved => 'Resolved',
       };
 
@@ -47,6 +59,7 @@ class ResponseProgressTracker extends StatelessWidget {
         ReportStatus.accepted => response.acceptedAt,
         ReportStatus.dispatched => response.dispatchedAt,
         ReportStatus.onScene => response.arrivedAt,
+        ReportStatus.held => response.heldAt,
         ReportStatus.resolved => response.resolvedAt,
       };
 
@@ -71,14 +84,21 @@ class ResponseProgressTracker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final current = response.status.index;
+    final isHeld = response.status == ReportStatus.held;
     final last = _steps.length - 1;
+
+    // While held, the bar stays on the stage the response was parked at.
+    final stage = isHeld
+        ? (response.statusBeforeHold ?? ReportStatus.accepted)
+        : response.status;
+    final current = _steps.indexOf(stage).clamp(0, last).toInt();
     final isDone = response.status == ReportStatus.resolved;
 
     return Semantics(
       container: true,
       label: 'Response progress: ${_label(response.status)}, '
-          'step ${current + 1} of ${_steps.length}',
+          'step ${current + 1} of ${_steps.length}'
+          '${isHeld ? ', on hold' : ''}',
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
@@ -107,7 +127,9 @@ class ResponseProgressTracker extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w800,
-                    color: isDone ? const Color(0xFF15803D) : AppColors.brand,
+                    color: isDone
+                        ? const Color(0xFF15803D)
+                        : (isHeld ? _holdColor : AppColors.brand),
                   ),
                 ),
               ],
@@ -210,6 +232,13 @@ class ResponseProgressTracker extends StatelessWidget {
                 );
               },
             ),
+            if (isHeld) ...[
+              const SizedBox(height: 10),
+              Text(
+                'On hold at ${_label(stage)}. It resumes from here.',
+                style: const TextStyle(fontSize: 12, color: _holdColor),
+              ),
+            ],
             if (response.isUnrouted &&
                 response.status == ReportStatus.pending) ...[
               const SizedBox(height: 10),

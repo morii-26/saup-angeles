@@ -290,6 +290,31 @@ service cloud.firestore {
           || (before == 'onScene' && after == 'resolved');
     }
 
+    // NEW [hold]: a dispatcher may park an accepted / dispatched response
+    // (status -> held, recording the stage it was in and when), and resume a
+    // held one (back to the recorded stage, hold fields cleared). `held` is
+    // never reached or left any other way, and a responder cannot touch it
+    // (validResponderStatusStep has no held step).
+    function validDispatcherHoldChange() {
+      let before = resource.data.get('status', '');
+      let after = request.resource.data.get('status', '');
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return (after != 'held' && before != 'held'
+              && !changed.hasAny(['heldAt', 'statusBeforeHold']))
+          // hold
+          || (before in ['accepted', 'dispatched'] && after == 'held'
+              && request.resource.data.get('statusBeforeHold', '') == before
+              && request.resource.data.get('heldAt', null) != null)
+          // resume
+          || (before == 'held' && after in ['accepted', 'dispatched']
+              && after == resource.data.get('statusBeforeHold', 'accepted')
+              && !('statusBeforeHold' in request.resource.data)
+              && !('heldAt' in request.resource.data))
+          // a held response may still receive a note
+          || (before == 'held' && after == 'held'
+              && !changed.hasAny(['status', 'heldAt', 'statusBeforeHold']));
+    }
+
     // [responses] Notes: append one, or edit / delete ONE of the caller's own
     // notes (only while the response isn't resolved). Others' notes are never touched.
     function notesChangeAllowed() {
@@ -960,7 +985,10 @@ service cloud.firestore {
                          'coResponders',
                          'status', 'acceptedAt', 'dispatchedAt',
                          'arrivedAt', 'resolvedAt', 'etaSeconds', 'etaDistanceMeters',
+                         // NEW [hold]: a dispatcher parks / resumes a case.
+                         'heldAt', 'statusBeforeHold',
                          'dispatchNotes'])
+          && validDispatcherHoldChange()
           && dispatchNotesAppendOnly()
           && dispatchNotesOnlyWhileOpen()
         )
