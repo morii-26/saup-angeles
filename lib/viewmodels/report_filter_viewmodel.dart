@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/enum/report_status.dart';
 import '/enum/report_priority.dart';
+import '/enum/report_type.dart';
 import '/enum/police_concern_type.dart';
 import '/enum/fire_type.dart';
 import '/enum/police_emergency_filter.dart';
@@ -24,6 +25,11 @@ class ReportFilterViewModel extends Notifier<ReportFilterState> {
 
   void filterByPriority(ReportPriorityEnum? priority) {
     state = state.copyWith(selectedPriority: priority);
+  }
+
+  /// Pass null for "All Report Types".
+  void filterByReportType(ReportType? type) {
+    state = state.copyWith(reportType: type);
   }
 
   /// Pass both as null to clear the date filter.

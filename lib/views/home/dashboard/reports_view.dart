@@ -23,6 +23,7 @@ import '/widgets/reports/responder_tracking_dialog.dart';
 
 import '/enum/report_status.dart';
 import '/enum/report_priority.dart';
+import '/enum/report_type.dart';
 import '/widgets/common/dashboard_stat_card.dart';
 import '/utils/glass_dashboard_theme.dart';
 import '/widgets/glass/glass_dropdown.dart';
@@ -156,6 +157,21 @@ class _ReportsViewState extends ConsumerState<ReportsView> {
               ref
                   .read(reportsFilterProvider.notifier)
                   .filterByPriority(priority);
+              ref.read(allReportsPaginationProvider.notifier).firstPage();
+            },
+          ),
+
+          GlassDropdown<ReportType?>(
+            value: filter.reportType,
+            hint: 'Report Type',
+            items: [
+              const DropdownMenuItem(value: null, child: Text('All Report Types')),
+              ...ReportType.values.map(
+                (type) => DropdownMenuItem(value: type, child: Text(type.label)),
+              ),
+            ],
+            onChanged: (type) {
+              ref.read(reportsFilterProvider.notifier).filterByReportType(type);
               ref.read(allReportsPaginationProvider.notifier).firstPage();
             },
           ),

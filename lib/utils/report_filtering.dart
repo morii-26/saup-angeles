@@ -2,7 +2,7 @@ import '/enum/police_emergency_filter.dart';
 import '/models/report_model.dart';
 import '/state/report_filter_state.dart';
 
-/// Applies search, status, priority, police emergency/concern-type, fire
+/// Applies search, status, priority, report type, police emergency/concern-type, fire
 /// type, and date-range filters — in that
 /// order — to [reports]. The single source of truth for filtering rules;
 /// both allReportsProvider (Reports tab) and activeReportsProvider (Live
@@ -40,6 +40,12 @@ Iterable<ReportModel> applyReportFilters(
 
   if (selectedPriority != null) {
     results = results.where((report) => report.priority == selectedPriority);
+  }
+
+  final reportType = filter.reportType;
+
+  if (reportType != null) {
+    results = results.where((report) => report.reportType == reportType);
   }
 
   // Police only. A police report is non-emergency exactly when it carries a

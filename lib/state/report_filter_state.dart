@@ -1,5 +1,6 @@
 import '/enum/report_status.dart';
 import '/enum/report_priority.dart';
+import '/enum/report_type.dart';
 import '/enum/police_concern_type.dart';
 import '/enum/fire_type.dart';
 import '/enum/police_emergency_filter.dart';
@@ -18,6 +19,7 @@ class ReportFilterState {
   final String searchQuery;
   final ReportStatus? selectedStatus;
   final ReportPriorityEnum? selectedPriority;
+  final ReportType? reportType;
   final DateTime? filterStartDate;
   final DateTime? filterEndDate;
   final PoliceEmergencyFilter emergencyFilter;
@@ -28,6 +30,7 @@ class ReportFilterState {
     this.searchQuery = '',
     this.selectedStatus,
     this.selectedPriority,
+    this.reportType,
     this.filterStartDate,
     this.filterEndDate,
     this.emergencyFilter = PoliceEmergencyFilter.all,
@@ -39,6 +42,7 @@ class ReportFilterState {
     String? searchQuery,
     Object? selectedStatus = _noChange,
     Object? selectedPriority = _noChange,
+    Object? reportType = _noChange,
     Object? filterStartDate = _noChange,
     Object? filterEndDate = _noChange,
     PoliceEmergencyFilter? emergencyFilter,
@@ -53,6 +57,9 @@ class ReportFilterState {
       selectedPriority: identical(selectedPriority, _noChange)
           ? this.selectedPriority
           : selectedPriority as ReportPriorityEnum?,
+      reportType: identical(reportType, _noChange)
+          ? this.reportType
+          : reportType as ReportType?,
       filterStartDate: identical(filterStartDate, _noChange)
           ? this.filterStartDate
           : filterStartDate as DateTime?,

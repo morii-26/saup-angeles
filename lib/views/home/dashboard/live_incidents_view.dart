@@ -5,6 +5,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart' show CameraPositio
 
 import '/enum/report_status.dart';
 import '/enum/report_priority.dart';
+import '/enum/report_type.dart';
 import '/models/report_model.dart';
 import '/providers/police_dispatcher_provider.dart';
 import '/providers/selected_incident_provider.dart';
@@ -141,6 +142,20 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
           ref
               .read(liveIncidentsFilterProvider.notifier)
               .filterByPriority(priority);
+          ref.read(reportPaginationProvider.notifier).firstPage();
+        },
+      ),
+      GlassDropdown<ReportType?>(
+        value: filter.reportType,
+        hint: 'Report Type',
+        items: [
+          const DropdownMenuItem(value: null, child: Text('All Report Types')),
+          ...ReportType.values.map(
+            (type) => DropdownMenuItem(value: type, child: Text(type.label)),
+          ),
+        ],
+        onChanged: (type) {
+          ref.read(liveIncidentsFilterProvider.notifier).filterByReportType(type);
           ref.read(reportPaginationProvider.notifier).firstPage();
         },
       ),
