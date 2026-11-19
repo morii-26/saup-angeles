@@ -473,10 +473,13 @@ class FirestoreReportRepository implements ReportRepository {
 
     final withId = report.copyWith(reportID: docRef.id);
 
-    // SMS reports are written in the agreed schema (see toSmsMap).
-    final data = (withId.reportType == ReportType.sms
-        ? withId.toSmsMap()
-        : withId.toMap())
+    // SMS and walk-in reports are written in their agreed schemas (see
+    // toSmsMap / toWalkInMap).
+    final data = (switch (withId.reportType) {
+      ReportType.sms => withId.toSmsMap(),
+      ReportType.walkIn => withId.toWalkInMap(),
+      _ => withId.toMap(),
+    })
       ..['createdAt'] = FieldValue.serverTimestamp();
 
     await docRef.set(data);
@@ -518,6 +521,30 @@ class FirestoreReportRepository implements ReportRepository {
     return ForwardReportResult.fromMap(
       Map<String, dynamic>.from(result.data as Map),
     );
+  }
+
+  @override
+  Future<bool?> waitForResponse(
+    String reportId,
+    EmergencyType service, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    try {
+      final snapshot = await _responsesCollection
+          .doc('${reportId}_${service.name}')
+          .snapshots()
+          .firstWhere((s) => s.exists)
+          .timeout(timeout);
+
+      return snapshot.exists;
+    } on TimeoutException {
+      return false;
+    } catch (e) {
+      // Could not look (rules, network): unknown, not "missing".
+      debugPrint('[REPORTS] Response check skipped: $e');
+
+      return null;
+    }
   }
 
   @override

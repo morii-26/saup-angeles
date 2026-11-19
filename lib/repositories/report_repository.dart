@@ -88,6 +88,17 @@ abstract class ReportRepository {
   /// Whether any report already uses [referenceNumber].
   Future<bool> referenceNumberExists(String referenceNumber);
 
+  /// Waits for `responses/{reportId}_{service}` to exist, which the
+  /// onReportCreated Cloud Function writes shortly after a report is created.
+  /// Returns true once it appears, false if [timeout] passes first (the
+  /// report is saved but may not reach the station's queue), and null when
+  /// it cannot be checked at all (a permission or network error).
+  Future<bool?> waitForResponse(
+    String reportId,
+    EmergencyType service, {
+    Duration timeout = const Duration(seconds: 8),
+  });
+
   /// Flags ([isPrank] true) or un-flags a report as a prank through the
   /// `setReportPrankFlag` Cloud Function, which also applies the reporter's
   /// strike (warning on the first, deactivation on the second) or restores

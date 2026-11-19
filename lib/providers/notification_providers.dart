@@ -146,9 +146,9 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
     // Sound only for a brand-new report: this point is reached once per
     // notification (the persisted log drops replays), and never for the
     // dispatched / on scene / resolved updates. SMS reports are ingested by
-    // the dispatcher themselves, so they stay silent.
+    // the dispatcher themselves, so they stay silent (so do walk-in reports).
     if (alert.type == NotificationEventType.newReport &&
-        !isSmsReportOrigin(
+        !isDispatcherFiledOrigin(
           source: event.report.source,
           type: event.report.reportType,
         )) {

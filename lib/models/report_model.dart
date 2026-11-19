@@ -561,6 +561,44 @@ class ReportModel {
     };
   }
 
+  /// The document written by Log Walk-in Report: the shared incident only,
+  /// for a person who reported in person at the station.
+  ///
+  /// Same contract as [toSmsMap]: [serviceID] is the dispatcher's own station
+  /// (the onReportCreated function keeps it for the primary response, which it
+  /// writes as `responses/{reportID}_{incidentType}`), and [secondaryServices]
+  /// lists the extra services it must also create a response for. Per-service
+  /// fields live on `responses` and are NOT written here.
+  ///
+  /// The reporter is a guest (`userID` is empty), so [reporterName] and
+  /// [contactNumber] carry who they are. A police report is non-emergency
+  /// exactly when [policeConcernType] is set, and a fire report records its
+  /// [fireType]; both are null otherwise. createdAt is replaced by a server
+  /// timestamp in the repository.
+  Map<String, dynamic> toWalkInMap() {
+    return {
+      'createdAt': Timestamp.fromDate(createdAt),
+      'description': description,
+      'guidanceAnswers': const <Map<String, dynamic>>[],
+      'incidentType': emergencyType.name,
+      'location': location,
+      'policeConcernType': policeConcernType?.name,
+      'fireType': fireType?.name,
+      'priority': priority.name,
+      'referenceNumber': referenceNumber,
+      'reportID': reportID,
+      'reportType': ReportType.walkIn.wireValue,
+      'status': status.name,
+      'userID': '',
+      'serviceID': serviceID,
+      'secondaryServices': secondaryServices.map((s) => s.name).toList(),
+      'landmark': landmark,
+      'contactNumber': contactNumber,
+      'reporterName': reporterName,
+      'isPrank': false,
+    };
+  }
+
   ReportModel copyWith({
     String? additionalInformation,
     String? assignedAgencyID,

@@ -5,6 +5,10 @@ enum ReportType {
 
   /// Filed by a dispatcher from a text message (Log SMS Report).
   sms,
+
+  /// Filed by a dispatcher for a person who reported in person at the
+  /// station, outside the app (Log Walk-in Report). Stored as `walkIn`.
+  walkIn,
 }
 
 extension ReportTypeX on ReportType {
@@ -20,6 +24,7 @@ extension ReportTypeX on ReportType {
         ReportType.preCallGuidance => 'Pre-call guidance',
         ReportType.quick => 'Quick',
         ReportType.sms => 'SMS',
+        ReportType.walkIn => 'Walk-in',
       };
 }
 
@@ -29,6 +34,8 @@ ReportType parseReportType(String? value) {
   switch (value?.trim().toLowerCase()) {
     case 'sms':
       return ReportType.sms;
+    case 'walkin':
+      return ReportType.walkIn;
     case 'precallguidance':
       return ReportType.preCallGuidance;
     case 'quick':

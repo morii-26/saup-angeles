@@ -19,6 +19,7 @@ import '/widgets/reports/fire_report_filters.dart';
 import '/providers/fire_dispatcher_provider.dart';
 import '/widgets/reports/full_map_dialog.dart';
 import '/widgets/reports/ingest_sms_report_dialog.dart';
+import '/widgets/reports/walk_in_report_dialog.dart';
 import '/widgets/reports/paginated_reports_table.dart';
 import '/widgets/reports/police_report_filters.dart';
 import '/widgets/reports/report_detail_dialog.dart';
@@ -185,6 +186,12 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
         ),
         icon: const Icon(Icons.sms_outlined, size: 16),
         label: const Text('Log SMS Report'),
+      ),
+      OutlinedButton.icon(
+        onPressed: () => showLogWalkInReportDialog(context, ref),
+        style: _compactButton,
+        icon: const Icon(Icons.directions_walk_outlined, size: 16),
+        label: const Text('Log Walk-in Report'),
       ),
     ];
 

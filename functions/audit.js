@@ -41,6 +41,7 @@ const AuditAction = Object.freeze({
 
   // Dispatcher report management
   REPORT_CREATE_SMS: "report.create_sms",
+  REPORT_CREATE_WALK_IN: "report.create_walk_in",
   REPORT_FORWARDED: "report.forwarded",
   REPORT_DISPATCH: "report.dispatch",
   REPORT_PRIORITY_UPDATED: "report.priority_updated",

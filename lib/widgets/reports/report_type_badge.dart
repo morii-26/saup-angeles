@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '/enum/report_type.dart';
 
 /// How a report originated, as a colour-coded pill: SMS (logged by a
-/// dispatcher from a text), Normal (mobile app), Pre-call guidance and Quick.
+/// dispatcher from a text), Walk-in (logged at the station), Normal (mobile
+/// app), Pre-call guidance and Quick.
 /// Each type has its own colour and icon, so dispatchers can tell them apart
 /// at a glance.
 class ReportTypeBadge extends StatelessWidget {
@@ -16,6 +17,7 @@ class ReportTypeBadge extends StatelessWidget {
         ReportType.normal => const Color(0xFF475569),
         ReportType.preCallGuidance => const Color(0xFF7C3AED),
         ReportType.quick => const Color(0xFFB45309),
+        ReportType.walkIn => const Color(0xFF0F766E),
       };
 
   static IconData iconFor(ReportType type) => switch (type) {
@@ -23,6 +25,7 @@ class ReportTypeBadge extends StatelessWidget {
         ReportType.normal => Icons.smartphone_outlined,
         ReportType.preCallGuidance => Icons.fact_check_outlined,
         ReportType.quick => Icons.bolt_outlined,
+        ReportType.walkIn => Icons.directions_walk_outlined,
       };
 
   @override

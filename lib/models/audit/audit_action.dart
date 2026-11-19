@@ -5,7 +5,8 @@ import 'audit_constants.dart';
 ///
 /// Where each is written:
 ///  * client (Flutter web): dispatcherLogin/Logout, superAdminLogin/Logout,
-///    sessionRevoked, reportCreateSms, reportExportPdf, clockChanged
+///    sessionRevoked, reportCreateSms, reportCreateWalkIn, reportExportPdf,
+///    clockChanged
 ///  * server (Cloud Function triggers): reportForwarded (forwardReport
 ///    callable), reportDispatch, reportPriorityUpdated, reportFireTypeUpdated,
 ///    responseCreated, responseStatusChanged, responseAssignmentChanged,
@@ -112,6 +113,12 @@ enum AuditAction {
   ),
 
   // --- Dispatcher report management ---
+  reportCreateWalkIn(
+    'report.create_walk_in',
+    AuditCategory.report,
+    'Walk-in report logged',
+  ),
+
   reportCreateSms(
     'report.create_sms',
     AuditCategory.report,
