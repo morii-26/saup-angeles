@@ -32,6 +32,26 @@ Future<void> showResponderTrackingDialog(
   );
 }
 
+/// Opens the live tracking map full screen, on top of the Track Responder
+/// dialog. It watches the same live report and responder position, so the
+/// pins keep moving and the ETA keeps counting while it is open, and
+/// [initialCamera] makes it open on the view the small map was showing.
+/// "Exit Full Screen" (or Esc) returns to the Track Responder dialog.
+Future<void> showResponderTrackingFullMap(
+  BuildContext context, {
+  required String reportID,
+  CameraPosition? initialCamera,
+}) {
+  return showAppDialog<void>(
+    context: context,
+    useSafeArea: false,
+    builder: (_) => _ResponderFullMapDialog(
+      reportID: reportID,
+      initialCamera: initialCamera,
+    ),
+  );
+}
+
 /// Who was sent, where they are right now, and how long until they arrive.
 ///
 /// Takes a reportID (not a ReportModel snapshot) and watches the live
@@ -122,6 +142,7 @@ class ResponderTrackingDialog extends ConsumerWidget {
                     title: _inactiveTitle(report),
                   )
                 : _buildLocation(
+                    context: context,
                     report: report,
                     incident: incident,
                     location: location,
@@ -134,6 +155,7 @@ class ResponderTrackingDialog extends ConsumerWidget {
   }
 
   Widget _buildLocation({
+    required BuildContext context,
     required ReportModel report,
     required LatLng incident,
     required AsyncValue<ResponderLocationModel?> location,
@@ -154,10 +176,14 @@ class ResponderTrackingDialog extends ConsumerWidget {
           ),
           const SizedBox(height: 12),
           ResponderTrackingMap(
-            incident: incident,
+            report: report,
             responder: LatLng(position.latitude, position.longitude),
-            incidentLabel: report.referenceNumber,
             responderLabel: responderName.isEmpty ? 'Responder' : responderName,
+            onToggleFullScreen: (camera) => showResponderTrackingFullMap(
+              context,
+              reportID: report.reportID,
+              initialCamera: camera,
+            ),
           ),
         ],
       );
@@ -221,6 +247,95 @@ class ResponderTrackingDialog extends ConsumerWidget {
 
     return 'Live tracking is available while a responder is dispatched or '
         'on scene.';
+  }
+}
+
+/// The full-screen copy of the tracking map. Takes a reportID, like the
+/// dialog under it, so it follows the live report: if the report is resolved
+/// (or the responder stops sharing) while it is open it says so instead of
+/// freezing on a stale pin.
+class _ResponderFullMapDialog extends ConsumerWidget {
+  final String reportID;
+  final CameraPosition? initialCamera;
+
+  const _ResponderFullMapDialog({
+    required this.reportID,
+    required this.initialCamera,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final report = ref.watch(reportByIdProvider(reportID));
+
+    ResponderLocationModel? position;
+    var name = '';
+
+    // Same listener as the dialog underneath (the provider is keyed by
+    // report + responder), so this adds no second database connection.
+    if (report != null && report.isResponderTrackable) {
+      position = ref
+          .watch(
+            responderLocationProvider((
+              reportID: report.reportID,
+              responderID: report.assignedTo,
+            )),
+          )
+          .value;
+
+      final stored =
+          ref.watch(responderByIdProvider(report.assignedTo)).value?.fullName;
+      final storedName = stored?.trim() ?? '';
+      name = storedName.isNotEmpty ? storedName : report.assignedResponderName.trim();
+    }
+
+    if (report == null || position == null) {
+      return Dialog.fullscreen(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.location_off_outlined,
+                  size: 32, color: AppColors.text2),
+              const SizedBox(height: 12),
+              const Text(
+                'Live tracking is not available right now.',
+                style: TextStyle(fontSize: 15, color: AppColors.text1),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.fullscreen_exit),
+                label: const Text('Exit Full Screen'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final incident = LatLng(report.location.latitude, report.location.longitude);
+
+    return Dialog.fullscreen(
+      child: ResponderTrackingMap(
+        report: report,
+        responder: LatLng(position.latitude, position.longitude),
+        responderLabel: name.isEmpty ? 'Responder' : name,
+        isFullScreen: true,
+        initialCamera: initialCamera,
+        title: name.isEmpty
+            ? report.referenceNumber
+            : '${report.referenceNumber}  •  $name',
+        overlay: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: EtaCard(
+            responder: position,
+            incident: incident,
+            isOnScene: report.status == ReportStatus.onScene,
+          ),
+        ),
+        onToggleFullScreen: (_) => Navigator.of(context).pop(),
+      ),
+    );
   }
 }
 

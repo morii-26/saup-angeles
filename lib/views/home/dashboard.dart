@@ -15,6 +15,8 @@ import '/widgets/common/notification_overlay.dart';
 import '/widgets/reports/sms_draft_dock.dart';
 import '/widgets/common/session_chip.dart';
 import '/utils/admin/department_style.dart';
+import '/utils/app_colors.dart';
+import '/utils/dashboard_chrome.dart';
 
 import 'dashboard/dashboard_home_view.dart';
 import 'dashboard/live_incidents_view.dart';
@@ -86,6 +88,8 @@ class DashboardPage extends ConsumerWidget {
 
     return GlassDashboardShell(
       items: _items,
+      // Sidebar and top bar take the dispatcher's department shade.
+      chromeColor: user?.department.chromeColor ?? AppColors.chrome,
       selectedIndex: selected,
       dividersBefore: const {DashboardTabs.reports},
       sectionLabels: const {

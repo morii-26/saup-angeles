@@ -11,6 +11,7 @@ import '/enum/emergency_type.dart';
 import '/repositories/dispatch_repository.dart';
 import '/providers/repository_provider.dart';
 import '/providers/auth_provider.dart';
+import '/utils/duty_guard.dart';
 import '/utils/responder_role_mapping.dart';
 
 class DispatchViewModel extends Notifier<DispatchState> {
@@ -96,6 +97,13 @@ class DispatchViewModel extends Notifier<DispatchState> {
     if (responder.isOnIncident) {
       return 'This responder is on an incident. Their duty status can be '
           'changed when the response ends.';
+    }
+
+    // Business rule: the last On Duty responder of the station can't be
+    // switched off. Checked against the live list, so it holds for any
+    // caller and for a stale row.
+    if (!isOnDuty && wouldLeaveNoOneOnDuty(responder, state.responders)) {
+      return kLastOnDutyMessage;
     }
 
     if (state.availabilityBusy.contains(responder.id)) return null;

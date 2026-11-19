@@ -12,6 +12,7 @@ import 'assign_team_dialog.dart';
 import 'edit_responder_dialog.dart';
 import 'team_leader_badge.dart';
 import 'responder_details_dialog.dart';
+import '/utils/duty_guard.dart';
 import '/utils/snackbar_helper.dart';
 import '/providers/filtered_responders_provider.dart';
 import '/widgets/common/app_dialog.dart';
@@ -180,6 +181,19 @@ class _AvailabilityCell extends ConsumerWidget {
     WidgetRef ref,
     bool value,
   ) async {
+    // The last On Duty responder can't be switched off: warn and stop here
+    // (the view-model checks again before any write).
+    if (!value &&
+        wouldLeaveNoOneOnDuty(responder, ref.read(dispatchProvider).responders)) {
+      SnackbarHelper.showWarning(
+        context,
+        kLastOnDutyMessage,
+        duration: const Duration(seconds: 5),
+      );
+
+      return;
+    }
+
     final error = await ref
         .read(dispatchProvider.notifier)
         .setDuty(responder, isOnDuty: value);
@@ -206,6 +220,14 @@ class _AvailabilityCell extends ConsumerWidget {
       dispatchProvider.select((s) => s.availabilityBusy.contains(responder.id)),
     );
 
+    // The only responder of the station still on duty: the switch stays
+    // tappable so the dispatcher gets the warning, but it never switches off.
+    final isLastOnDuty = ref.watch(
+      dispatchProvider.select(
+        (s) => wouldLeaveNoOneOnDuty(responder, s.responders),
+      ),
+    );
+
     final availability = responder.availability;
     final label = availability.label;
     final String? lockedReason;
@@ -228,9 +250,11 @@ class _AvailabilityCell extends ConsumerWidget {
 
     return Tooltip(
       message: lockedReason ??
-          (availability == ResponderAvailability.onDuty
-              ? 'Tap to set off duty'
-              : 'Tap to set on duty'),
+          (isLastOnDuty
+              ? 'Last responder on duty: at least one must stay On Duty'
+              : availability == ResponderAvailability.onDuty
+                  ? 'Tap to set off duty'
+                  : 'Tap to set on duty'),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

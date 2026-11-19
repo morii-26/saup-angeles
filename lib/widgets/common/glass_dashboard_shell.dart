@@ -58,6 +58,11 @@ class GlassDashboardShell extends StatelessWidget {
   /// The selected tab's view.
   final Widget child;
 
+  /// Fill of the sidebar (logo block included) and of the top bar. The
+  /// Dispatcher Dashboard passes the dispatcher's department shade (see
+  /// DepartmentChrome); both use the same value so they read as one band.
+  final Color chromeColor;
+
   const GlassDashboardShell({
     super.key,
     required this.items,
@@ -71,6 +76,7 @@ class GlassDashboardShell extends StatelessWidget {
     this.sidebarFooter,
     this.overlay,
     this.background,
+    this.chromeColor = AppColors.chrome,
   });
 
   @override
@@ -111,6 +117,7 @@ class GlassDashboardShell extends StatelessWidget {
                   badgeCounts: badgeCounts,
                   compact: compact,
                   footer: sidebarFooter,
+                  chrome: chromeColor,
                 ),
                 Expanded(
                   child: Column(
@@ -120,6 +127,7 @@ class GlassDashboardShell extends StatelessWidget {
                         selectedIndex: index,
                         compact: compact,
                         trailing: trailing,
+                        chrome: chromeColor,
                       ),
                       Expanded(
                         child: Theme(
@@ -162,7 +170,7 @@ class GlassDashboardShell extends StatelessWidget {
 
 // ─── Sidebar ───────────────────────────────────────────────────────────────
 
-// Hairlines and tile shades on the #3F4E4F chrome.
+// Hairlines and tile shades, drawn over the department chrome colour.
 const _sidebarLine = Color(0x1FFFFFFF); // white at 12%
 const _tileShade = Color(0x2E000000); // black at 18%
 const _tileShadeHover = Color(0x42000000); // black at 26%
@@ -176,6 +184,7 @@ class _Sidebar extends StatelessWidget {
   final Map<int, int> badgeCounts;
   final bool compact;
   final Widget? footer;
+  final Color chrome;
 
   const _Sidebar({
     required this.items,
@@ -186,6 +195,7 @@ class _Sidebar extends StatelessWidget {
     required this.badgeCounts,
     required this.compact,
     required this.footer,
+    required this.chrome,
   });
 
   @override
@@ -214,6 +224,7 @@ class _Sidebar extends StatelessWidget {
           isActive: selectedIndex == i,
           compact: compact,
           badgeCount: badgeCounts[i],
+          chrome: chrome,
           onTap: () => onSelect(i),
         ),
       );
@@ -223,14 +234,14 @@ class _Sidebar extends StatelessWidget {
       child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           width: compact ? _kSidebarCompact : _kSidebarWide,
-          decoration: const BoxDecoration(
-            color: AppColors.chrome,
-            border: Border(right: BorderSide(color: _sidebarLine)),
+          decoration: BoxDecoration(
+            color: chrome,
+            border: const Border(right: BorderSide(color: _sidebarLine)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _Brand(compact: compact),
+              _Brand(compact: compact, chrome: chrome),
               Expanded(
                 child: ListView(
                   padding: EdgeInsets.symmetric(
@@ -284,9 +295,10 @@ class _SectionLabel extends StatelessWidget {
 }
 
 class _Brand extends StatelessWidget {
-  const _Brand({required this.compact});
+  const _Brand({required this.compact, required this.chrome});
 
   final bool compact;
+  final Color chrome;
 
   @override
   Widget build(BuildContext context) {
@@ -319,9 +331,9 @@ class _Brand extends StatelessWidget {
       width: double.infinity,
       height: _headerHeight(compact),
       padding: EdgeInsets.symmetric(horizontal: compact ? 0 : 20),
-      decoration: const BoxDecoration(
-        color: AppColors.chrome,
-        border: Border(bottom: BorderSide(color: _sidebarLine)),
+      decoration: BoxDecoration(
+        color: chrome,
+        border: const Border(bottom: BorderSide(color: _sidebarLine)),
       ),
       alignment: Alignment.center,
       child: compact
@@ -393,12 +405,14 @@ class _TopBar extends StatelessWidget {
   final int selectedIndex;
   final bool compact;
   final Widget? trailing;
+  final Color chrome;
 
   const _TopBar({
     required this.item,
     required this.selectedIndex,
     required this.compact,
     required this.trailing,
+    required this.chrome,
   });
 
   @override
@@ -409,9 +423,9 @@ class _TopBar extends StatelessWidget {
       child: Container(
           height: _headerHeight(compact),
           padding: EdgeInsets.symmetric(horizontal: compact ? 20 : 32),
-          decoration: const BoxDecoration(
-            color: AppColors.chrome,
-            border: Border(bottom: BorderSide(color: _sidebarLine)),
+          decoration: BoxDecoration(
+            color: chrome,
+            border: const Border(bottom: BorderSide(color: _sidebarLine)),
           ),
           child: Row(
             children: [
@@ -472,12 +486,14 @@ class _NavTile extends StatefulWidget {
   final bool compact;
   final VoidCallback onTap;
   final int? badgeCount;
+  final Color chrome;
 
   const _NavTile({
     required this.item,
     required this.isActive,
     required this.compact,
     required this.onTap,
+    required this.chrome,
     this.badgeCount,
   });
 
@@ -497,7 +513,7 @@ class _NavTileState extends State<_NavTile> {
     final icon = Icon(
       widget.item.icon,
       size: widget.compact ? 20 : 17,
-      color: active ? Colors.white : AppColors.onChromeMuted,
+      color: active ? widget.chrome : AppColors.onChromeMuted,
     );
 
     // Count chip (Live Incidents): red-tinted, mono, like the reference.
@@ -526,9 +542,9 @@ class _NavTileState extends State<_NavTile> {
     // The active tile shows a live "ping" dot unless it carries a count.
     final Widget? trailing = badge ??
         (active
-            ? const PulseDot(
-                color: Colors.white,
-                ringColor: Colors.white70,
+            ? PulseDot(
+                color: widget.chrome,
+                ringColor: widget.chrome.withValues(alpha: 0.6),
                 size: 10,
                 ping: true,
               )
@@ -557,7 +573,7 @@ class _NavTileState extends State<_NavTile> {
                   style: GlassText.sans(
                     size: 14,
                     weight: active ? FontWeight.w700 : FontWeight.w500,
-                    color: active ? Colors.white : AppColors.onChromeMuted,
+                    color: active ? widget.chrome : AppColors.onChromeMuted,
                     letterSpacing: active ? 0.2 : 0,
                   ),
                 ),
@@ -570,12 +586,11 @@ class _NavTileState extends State<_NavTile> {
 
     if (active) {
       decoration = BoxDecoration(
-        color: AppColors.navActive,
+        // Solid white; the icon, label and marker carry the department's
+        // dark colour on top of it.
+        color: Colors.white,
         borderRadius: radius,
-        // Thin cream edge so the dark tile stands out from the other tiles.
-        border: Border.all(
-          color: AppColors.dashboardBackground.withValues(alpha: 0.35),
-        ),
+        border: Border.all(color: Colors.white),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.25),
@@ -632,9 +647,10 @@ class _NavTileState extends State<_NavTile> {
                           width: active ? 6 : 4,
                           height: active ? 32 : 20,
                           decoration: BoxDecoration(
-                            // White on the active tile, soft cream on hover.
+                            // Department colour on the white active tile,
+                            // soft cream on hover.
                             color: active
-                                ? Colors.white
+                                ? widget.chrome
                                 : AppColors.dashboardBackground
                                     .withValues(alpha: 0.7),
                             borderRadius: const BorderRadius.horizontal(
