@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/models/reporter_account.dart';
+import '/models/reporter_snapshot.dart';
 import '/viewmodels/reports_viewmodel.dart' show reporterRepositoryProvider;
 
 /// The reporter's account (verification status and profile picture), live,
@@ -15,6 +16,13 @@ import '/viewmodels/reports_viewmodel.dart' show reporterRepositoryProvider;
 final reporterAccountProvider = StreamProvider.autoDispose
     .family<ReporterAccount?, String>((ref, userId) {
   return ref.watch(reporterRepositoryProvider).watchReporterAccount(userId);
+});
+
+/// The profile copy locked when the account was approved, with its frozen
+/// profile picture, keyed by userID. null = never approved / no copy.
+final approvedSnapshotProvider = StreamProvider.autoDispose
+    .family<ReporterSnapshot?, String>((ref, userId) {
+  return ref.watch(reporterRepositoryProvider).watchApprovedSnapshot(userId);
 });
 
 /// The https URL of a reporter's profile picture, from whatever the account

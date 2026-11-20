@@ -508,7 +508,11 @@ class ReportDetailDialog extends ConsumerWidget {
             const _CardTitle(icon: Icons.person_outline, title: 'Who Reported It'),
             // Who it is at a glance: picture, name, and whether the account is
             // verified.
-            _ReporterHeader(userID: report.userID, name: reporterName),
+            _ReporterHeader(
+              userID: report.userID,
+              name: reporterName,
+              snapshot: report.reporterSnapshot,
+            ),
             const SizedBox(height: 16),
             DialogFieldGrid(
               minColumnWidth: 150,
@@ -2090,14 +2094,27 @@ class _ReporterHeader extends StatelessWidget {
   final String userID;
   final String name;
 
-  const _ReporterHeader({required this.userID, required this.name});
+  /// The profile copy taken when the report was filed; its picture is the one
+  /// shown, whatever the reporter's live picture is now.
+  final ReporterSnapshot? snapshot;
+
+  const _ReporterHeader({
+    required this.userID,
+    required this.name,
+    this.snapshot,
+  });
 
   @override
   Widget build(BuildContext context) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        ReporterAvatar(userID: userID, name: name, radius: 30),
+        ReporterAvatar(
+          userID: userID,
+          name: name,
+          radius: 30,
+          snapshot: snapshot,
+        ),
         const SizedBox(width: 16),
         Expanded(
           child: Column(

@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:web/web.dart' as web;
 
 import '/enum/rejection_code.dart';
 import '/models/admin/citizen_user_model.dart';
 import '/models/admin/rejection_decision.dart';
 import '/providers/admin/user_verification_provider.dart';
+import '/providers/reporter_verification_provider.dart';
 import '/utils/app_colors.dart';
 import '/utils/snackbar_helper.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
 import '/widgets/common/updated_ago_text.dart';
+import '/widgets/reports/reporter_avatar.dart';
 
 Future<void> showUserReviewDialog(BuildContext context, CitizenUser user) {
   return showAppDialog<void>(
@@ -240,6 +243,11 @@ class UserReviewDialog extends ConsumerWidget {
       child: DialogSections(
         children: [
           DialogSection(
+            title: 'Profile Photo',
+            icon: Icons.account_circle_outlined,
+            child: _ProfilePhotoBlock(user: user),
+          ),
+          DialogSection(
             title: 'Verification Documents',
             description:
                 'Check that the name and photo on the documents match this '
@@ -310,6 +318,72 @@ class UserReviewDialog extends ConsumerWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+/// The account's profile picture.
+///
+/// Once the account is verified, this is the picture frozen when the Super
+/// Admin approved it, so the reporter changing or removing their picture later
+/// does not change what this dialog shows. Before approval there is nothing
+/// frozen yet, so it is the picture the reporter has now (the one being
+/// reviewed).
+class _ProfilePhotoBlock extends ConsumerWidget {
+  final CitizenUser user;
+
+  const _ProfilePhotoBlock({required this.user});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final approved = user.isVerified
+        ? ref.watch(approvedSnapshotProvider(user.uid)).value
+        : null;
+
+    // Only a copy that froze its picture replaces the live one.
+    final frozen =
+        approved != null && approved.hasFrozenPhoto ? approved : null;
+
+    final String caption;
+
+    if (frozen != null) {
+      final at = frozen.verifiedAt;
+      final when = at == null ? '' : ' on ${DateFormat.yMMMd().format(at)}';
+
+      caption = frozen.photoPath.isEmpty
+          ? 'This account had no profile picture when it was verified$when.'
+          : 'The picture saved when this account was verified$when. A '
+              'later change to the profile picture does not replace it.';
+    } else if (user.isVerified) {
+      caption = 'No picture was saved when this account was verified, so '
+          'this is the current profile picture.';
+    } else {
+      caption = 'The current profile picture. A copy is saved when the '
+          'account is verified.';
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        ReporterAvatar(
+          userID: user.uid,
+          name: user.fullName,
+          radius: 36,
+          snapshot: frozen,
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Text(
+            caption,
+            softWrap: true,
+            style: const TextStyle(
+              fontSize: 12.5,
+              height: 1.45,
+              color: AppColors.text2,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '/enum/verification_status.dart';
 import '/models/reporter_account.dart';
 import '/models/reporter_match.dart';
+import '/models/reporter_snapshot.dart';
 import '/models/reporters_model.dart';
 import '/utils/reporter_search.dart';
 import 'reporter_repository.dart';
@@ -67,6 +68,34 @@ class FirestoreReporterRepository implements ReporterRepository {
       if (!doc.exists || data == null) return null;
 
       return ReporterAccount.fromMap(data);
+    });
+  }
+
+  @override
+  Stream<ReporterSnapshot?> watchApprovedSnapshot(String userId) {
+    final id = userId.trim();
+
+    if (id.isEmpty) return Stream.value(null);
+
+    // Newest first, then the first approval-time copy: filtering here (and
+    // not in the query) avoids needing a composite index.
+    return _usersCollection
+        .doc(id)
+        .collection('verifiedSnapshots')
+        .orderBy('capturedAt', descending: true)
+        .limit(20)
+        .snapshots()
+        .map((snapshot) {
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final source = data['source'];
+
+        if (source != 'verification' && source != 'legacy') continue;
+
+        return ReporterSnapshot.tryParse({...data, 'snapshotID': doc.id});
+      }
+
+      return null;
     });
   }
 

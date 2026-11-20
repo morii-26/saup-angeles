@@ -8,6 +8,7 @@ import '/repositories/notification_history_repository.dart';
 import '/repositories/notification_repository.dart';
 import '/providers/auth_provider.dart';
 import '/services/audio/new_report_sound.dart';
+import '/services/audio/report_update_sound.dart';
 import '/utils/report_origin.dart';
 
 final notificationRepositoryProvider = Provider<NotificationRepository>((ref) {
@@ -19,19 +20,21 @@ final notificationHistoryRepositoryProvider =
   return FirestoreNotificationHistoryRepository();
 });
 
-/// Emits one event per lifecycle change (new / dispatched / onScene /
-/// resolved) on the signed-in dispatcher's station's responses.
+/// Emits one item per thing that happens on the signed-in dispatcher's
+/// station's responses: a lifecycle change (new / dispatched / onScene /
+/// resolved), a responder note or attachment, or a silent report-update
+/// signal that only rings the chime.
 /// Re-subscribes automatically if the dispatcher (and therefore their
 /// station) changes.
-final reportEventsProvider = StreamProvider.autoDispose<ReportNotificationEvent>((ref) {
+final reportEventsProvider = StreamProvider.autoDispose<StationActivity>((ref) {
   final department = ref.watch(currentDispatcherProvider.select((d) => d?.department));
   final serviceID = ref.watch(currentDispatcherProvider.select((d) => d?.assignedAgencyID));
   if (department == null || serviceID == null) {
-    return const Stream<ReportNotificationEvent>.empty();
+    return const Stream<StationActivity>.empty();
   }
 
   final repository = ref.watch(notificationRepositoryProvider);
-  return repository.watchReportEvents(department, serviceID);
+  return repository.watchStationActivity(department, serviceID);
 });
 
 /// The signed-in dispatcher's persisted notification log (newest first),
@@ -93,8 +96,8 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
     // React to every report lifecycle event for this dispatcher's
     // department. This keeps listening for the lifetime of the app session,
     // independent of whichever dashboard tab is currently on screen.
-    ref.listen<AsyncValue<ReportNotificationEvent>>(reportEventsProvider, (previous, next) {
-      next.whenData(_onEvent);
+    ref.listen<AsyncValue<StationActivity>>(reportEventsProvider, (previous, next) {
+      next.whenData(_onActivity);
     });
 
     // Floating banners are session-only: drop them when the dispatcher
@@ -111,6 +114,19 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
     return const NotificationCenterState();
   }
 
+  Future<void> _onActivity(StationActivity activity) async {
+    switch (activity) {
+      case ReportUpdateActivity():
+        // An ongoing report changed and there is no notification for it:
+        // just the chime. The repository already left out the initial load,
+        // the dispatcher's own writes, no-op rewrites and resolved reports.
+        if (ref.read(currentDispatcherProvider) == null) return;
+        ref.read(reportUpdateSoundProvider).play();
+      case ReportNotificationEvent():
+        await _onEvent(activity);
+    }
+  }
+
   Future<void> _onEvent(ReportNotificationEvent event) async {
     final dispatcherId = ref.read(currentDispatcherProvider)?.uid;
     if (dispatcherId == null) return;
@@ -118,6 +134,10 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
     final alert = NotificationAlertModel.fromEvent(
       type: event.type,
       report: event.report,
+      detail: event.detail,
+      itemCount: event.itemCount,
+      idKey: event.idKey,
+      occurredAt: event.occurredAt,
     );
 
     var isNew = true;
@@ -143,16 +163,32 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
       activeOverlays: [...state.activeOverlays, alert],
     );
 
-    // Sound only for a brand-new report: this point is reached once per
-    // notification (the persisted log drops replays), and never for the
-    // dispatched / on scene / resolved updates. SMS reports are ingested by
-    // the dispatcher themselves, so they stay silent (so do walk-in reports).
-    if (alert.type == NotificationEventType.newReport &&
-        !isDispatcherFiledOrigin(
+    // This point is reached once per notification (the persisted log drops
+    // replays), so each sound below rings once per real event.
+    switch (alert.type) {
+      case NotificationEventType.newReport:
+        // The alarm is for a brand-new report only. SMS reports are ingested
+        // by the dispatcher themselves, so they stay silent (so do walk-in
+        // reports).
+        if (!isDispatcherFiledOrigin(
           source: event.report.source,
           type: event.report.reportType,
         )) {
-      ref.read(newReportSoundProvider).play();
+          ref.read(newReportSoundProvider).play();
+        }
+      case NotificationEventType.responderNote:
+      case NotificationEventType.responderAttachment:
+        // A responder's note or file: the same chime as any other update to
+        // an ongoing report. (The repository only raises these while the
+        // response is not resolved.)
+        ref.read(reportUpdateSoundProvider).play();
+      case NotificationEventType.dispatched:
+      case NotificationEventType.onScene:
+      case NotificationEventType.resolved:
+        // The matching report-update chime (dispatched / on scene) comes
+        // from the ReportUpdateActivity for the same change; resolved is
+        // silent by design.
+        break;
     }
   }
 

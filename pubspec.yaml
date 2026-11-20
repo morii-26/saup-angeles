@@ -83,6 +83,7 @@ flutter:
   assets:
     - assets/images/logo.png
     - assets/sounds/new_report.mp3
+    - assets/sounds/report_update.mp3
     - assets/fonts/NotoSans-Regular.ttf
     - assets/fonts/NotoSans-Bold.ttf
 

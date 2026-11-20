@@ -1,5 +1,6 @@
 import '/models/reporter_account.dart';
 import '/models/reporter_match.dart';
+import '/models/reporter_snapshot.dart';
 import '/models/reporters_model.dart';
 
 abstract class ReporterRepository {
@@ -26,4 +27,11 @@ abstract class ReporterRepository {
   /// such account (a guest or SMS reporter, or a deleted user). A document with
   /// a missing or unknown status reads as pending.
   Stream<ReporterAccount?> watchReporterAccount(String userId);
+
+  /// Live view of the profile copy locked when [userId]'s account was last
+  /// approved (`users/{userId}/verifiedSnapshots`, source `verification` or
+  /// `legacy`), including the frozen profile picture. Later profile edits add
+  /// newer snapshots but are not what the Super Admin approved, so they are
+  /// skipped. Emits null when the account was never approved or has none.
+  Stream<ReporterSnapshot?> watchApprovedSnapshot(String userId);
 }

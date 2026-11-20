@@ -47,6 +47,18 @@ NotificationAlertStyle notificationStyleFor(NotificationAlertModel alert) {
         color: color,
         label: '$department Report Resolved',
       );
+    case NotificationEventType.responderNote:
+      return NotificationAlertStyle(
+        icon: Icons.sticky_note_2_rounded,
+        color: color,
+        label: '$department Responder Note',
+      );
+    case NotificationEventType.responderAttachment:
+      return NotificationAlertStyle(
+        icon: Icons.attach_file_rounded,
+        color: color,
+        label: '$department Responder Attachment',
+      );
   }
 }
 

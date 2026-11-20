@@ -1,0 +1,24 @@
+// ADD to your Firebase Storage rules (Storage -> Rules, or storage.rules).
+// This project's repo has no storage.rules file, so merge by hand.
+//
+// Frozen profile pictures copied by the Cloud Functions
+// (functions/profile_photo_archive.js). Only the server writes them (the
+// Admin SDK ignores rules); signed-in dispatchers and Super Admins may read
+// them to show a report's / verification's picture. Nobody else, and nobody
+// can change or delete them from a client.
+//
+// Inside `match /b/{bucket}/o { ... }`:
+
+    match /profileSnapshots/{uid}/{file} {
+      allow read: if request.auth != null
+        && (firestore.exists(/databases/(default)/documents/dispatcher/$(request.auth.uid))
+            || firestore.exists(/databases/(default)/documents/superAdmins/$(request.auth.uid)));
+      allow write: if false;
+    }
+
+// Notes:
+//  - Cross-service rules (firestore.exists) need the Firestore API enabled
+//    and the Storage service agent allowed to read Firestore. Firebase adds
+//    that the first time you deploy a rule using it.
+//  - Collection names above are the ones used by firestore.rules in this
+//    project (dispatcher/{uid}, superAdmins/{uid}).

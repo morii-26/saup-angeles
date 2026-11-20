@@ -4,7 +4,17 @@ import '/models/report_model.dart';
 
 /// What kind of thing happened to a report, from the dispatcher's point of
 /// view. Drives both the overlay banner and the header notification bell.
-enum NotificationEventType { newReport, dispatched, onScene, resolved }
+///
+/// [responderNote] and [responderAttachment] are raised when the assigned
+/// responder adds a note or uploads a file to an active response.
+enum NotificationEventType {
+  newReport,
+  dispatched,
+  onScene,
+  resolved,
+  responderNote,
+  responderAttachment,
+}
 
 /// A lightweight, display-only projection of a [ReportModel] event, used by
 /// the overlay banner and the header bell. It intentionally does not
@@ -24,6 +34,15 @@ class NotificationAlertModel {
   final DateTime occurredAt;
   final bool isRead;
 
+  /// Extra line for [NotificationEventType.responderNote] (the note's text,
+  /// shortened) and [NotificationEventType.responderAttachment] (what was
+  /// uploaded, e.g. `a photo (scene.jpg)`). '' for every other type.
+  final String detail;
+
+  /// How many notes / files this one notification stands for. One snapshot
+  /// can carry several, and they are shown as one consolidated entry.
+  final int itemCount;
+
   const NotificationAlertModel({
     required this.id,
     required this.reportId,
@@ -35,23 +54,37 @@ class NotificationAlertModel {
     this.assignedResponderName = '',
     required this.occurredAt,
     this.isRead = false,
+    this.detail = '',
+    this.itemCount = 1,
   });
 
   factory NotificationAlertModel.fromEvent({
     required NotificationEventType type,
     required ReportModel report,
+    String detail = '',
+    int itemCount = 1,
+
+    // Identifies WHICH note / file batch this is, so the same one replayed
+    // maps onto the same log entry. Required for the responder types.
+    String idKey = '',
+
+    // When the note / file was added (its own timestamp, when it has one).
+    DateTime? occurredAt,
   }) {
     // The status-specific timestamp for this event, falling back to the
     // report's createdAt when that field isn't set (yet).
-    final occurredAt = switch (type) {
+    final at = switch (type) {
       NotificationEventType.newReport => report.createdAt,
       NotificationEventType.dispatched => report.dispatchedAt ?? report.createdAt,
       NotificationEventType.onScene => report.arrivedAt ?? report.createdAt,
       NotificationEventType.resolved => report.resolvedAt ?? report.createdAt,
+      NotificationEventType.responderNote ||
+      NotificationEventType.responderAttachment =>
+        occurredAt ?? DateTime.now(),
     };
 
     return NotificationAlertModel(
-      id: _deterministicId(type, report),
+      id: _deterministicId(type, report, idKey),
       reportId: report.reportID,
       type: type,
       // The service this station handles, which for a secondary service
@@ -61,7 +94,9 @@ class NotificationAlertModel {
       referenceNumber: report.referenceNumber,
       description: report.description,
       assignedResponderName: report.assignedResponderName,
-      occurredAt: occurredAt,
+      occurredAt: at,
+      detail: detail,
+      itemCount: itemCount,
     );
   }
 
@@ -72,7 +107,14 @@ class NotificationAlertModel {
   ///
   /// A redispatch (dispatched -> released -> dispatched) still gets its own
   /// entry because [ReportModel.dispatchedAt] differs between dispatches.
-  static String _deterministicId(NotificationEventType type, ReportModel report) {
+  ///
+  /// A note / file batch is identified by [idKey] (its newest entry), so a
+  /// later note gets a new entry while a replay of the same one does not.
+  static String _deterministicId(
+    NotificationEventType type,
+    ReportModel report,
+    String idKey,
+  ) {
     final dispatchedMs = report.dispatchedAt?.millisecondsSinceEpoch ?? 0;
     final resolvedMs = report.resolvedAt?.millisecondsSinceEpoch ?? 0;
 
@@ -83,6 +125,10 @@ class NotificationAlertModel {
       // Tied to the dispatch it belongs to.
       NotificationEventType.onScene => '${report.reportID}_onScene_$dispatchedMs',
       NotificationEventType.resolved => '${report.reportID}_resolved_$resolvedMs',
+      NotificationEventType.responderNote =>
+        '${report.reportID}_responderNote_$idKey',
+      NotificationEventType.responderAttachment =>
+        '${report.reportID}_responderAttachment_$idKey',
     };
   }
 
@@ -101,6 +147,22 @@ class NotificationAlertModel {
             : 'A responder is now on scene.';
       case NotificationEventType.resolved:
         return 'Report $referenceNumber has been resolved.';
+      case NotificationEventType.responderNote:
+        final who = assignedResponderName.isNotEmpty
+            ? assignedResponderName
+            : 'The responder';
+        if (itemCount > 1) return '$who added $itemCount new notes.';
+        return detail.isNotEmpty
+            ? '$who added a note: "$detail"'
+            : '$who added a note.';
+      case NotificationEventType.responderAttachment:
+        final who = assignedResponderName.isNotEmpty
+            ? assignedResponderName
+            : 'The responder';
+        if (itemCount > 1) return '$who uploaded $itemCount new attachments.';
+        return detail.isNotEmpty
+            ? '$who uploaded $detail.'
+            : '$who uploaded an attachment.';
     }
   }
 
@@ -117,6 +179,8 @@ class NotificationAlertModel {
         // sorts correctly in an orderBy query.
         'occurredAt': occurredAt.millisecondsSinceEpoch,
         'isRead': isRead,
+        'detail': detail,
+        'itemCount': itemCount,
       };
 
   /// Like [fromMap], but returns null for anything the dispatcher log no
@@ -150,6 +214,8 @@ class NotificationAlertModel {
       assignedResponderName: map['assignedResponderName'] as String? ?? '',
       occurredAt: DateTime.fromMillisecondsSinceEpoch(map['occurredAt'] as int),
       isRead: map['isRead'] as bool? ?? false,
+      detail: map['detail'] as String? ?? '',
+      itemCount: (map['itemCount'] as num?)?.toInt() ?? 1,
     );
   }
 
@@ -165,6 +231,8 @@ class NotificationAlertModel {
       assignedResponderName: assignedResponderName,
       occurredAt: occurredAt,
       isRead: isRead ?? this.isRead,
+      detail: detail,
+      itemCount: itemCount,
     );
   }
 }

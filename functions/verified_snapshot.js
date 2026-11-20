@@ -33,7 +33,14 @@
  *      they already have, because stampReportOnce never overwrites.
  *
  * Only identity fields are copied (name, contact number, address, email on
- * the users-side snapshot). Medical data is never read.
+ * the users-side snapshot) plus the profile picture. Medical data is never
+ * read.
+ *
+ *   5. The profile picture is FROZEN with the rest: each snapshot copies the
+ *      picture file into `profileSnapshots/{uid}/{snapshotId}.{ext}` (see
+ *      profile_photo_archive.js) and records `photoPath`, so a reporter who
+ *      later replaces or deletes their picture cannot change what an earlier
+ *      report or verification shows.
  *
  * Writes use the Admin SDK and bypass security rules; clients cannot write
  * `reporterSnapshot` (serverOwnedReportFields) or `verifiedSnapshots`.
@@ -51,6 +58,7 @@ const {
 const logger = require("firebase-functions/logger");
 
 const {detectProfileEdit, millisOf} = require("./profile_edit_logic");
+const {archiveProfilePhoto} = require("./profile_photo_archive");
 
 // Firestore triggers must run in the database's region.
 const TRIGGER_OPTIONS = {region: "asia-southeast1"};
@@ -88,6 +96,20 @@ function text(data, keys) {
   }
   return "";
 }
+
+// Mirrors ReporterAccount.photoFields in the Dart app: the first one with
+// text is the profile picture.
+const PHOTO_FIELDS = [
+  "profileURL",
+  "profileUrl",
+  "photoURL",
+  "photoUrl",
+  "profilePictureURL",
+  "profilePictureUrl",
+  "profilePicture",
+  "profileImageUrl",
+  "avatarUrl",
+];
 
 // Mirrors ReporterAccount._addressPartGroups in the Dart app.
 const ADDRESS_PART_GROUPS = [
@@ -134,7 +156,8 @@ function readAddress(data) {
  * The identity fields of a `users` document that get locked.
  *
  * @param {Object} user A `users` document's fields.
- * @return {Object} fullName, name parts, contactNumber, email, address.
+ * @return {Object} fullName, name parts, contactNumber, email, address and
+ *     `photoSource` (the stored picture value, "" for none).
  */
 function identityOf(user) {
   const firstName = text(user, ["firstName"]);
@@ -151,7 +174,26 @@ function identityOf(user) {
     contactNumber: text(user, ["contactNumber", "phoneNumber", "phone"]),
     email: text(user, ["email"]),
     address: readAddress(user),
+    photoSource: text(user, PHOTO_FIELDS),
   };
+}
+
+/**
+ * Freezes the picture for the snapshot [snapshotKey] and returns the fields
+ * to add to it. Never throws (see archiveProfilePhoto).
+ *
+ * @param {string} uid The reporter.
+ * @param {string} snapshotKey Id of the snapshot being written.
+ * @param {Object} identity From identityOf().
+ * @return {Promise<Object>} photoCaptured, photoPath, photoSource and,
+ *     when a picture was not copied, photoCaptureError.
+ */
+function capturePhoto(uid, snapshotKey, identity) {
+  return archiveProfilePhoto({
+    uid,
+    snapshotKey,
+    rawPhoto: identity.photoSource,
+  });
 }
 
 /**
@@ -176,6 +218,27 @@ function reportCopyOf(snapshotID, snapshot) {
     // when it was written onto the report.
     source: snapshot.source || "verification",
     lockedAt: Timestamp.now(),
+    // The frozen picture. Snapshots taken before this existed carry none of
+    // these, which the dashboards read as "no saved picture".
+    ...photoFieldsOf(snapshot),
+  };
+}
+
+/**
+ * The picture fields of a snapshot, as they are copied onto a report.
+ * `photoCaptured` is only set when the capture actually ran, so an old
+ * snapshot (no capture) stays distinguishable from "captured, no picture".
+ *
+ * @param {Object} snapshot A snapshot document's fields.
+ * @return {Object} photoCaptured, photoPath (and photoSource) or {}.
+ */
+function photoFieldsOf(snapshot) {
+  if (snapshot.photoCaptured !== true) return {};
+
+  return {
+    photoCaptured: true,
+    photoPath: snapshot.photoPath || null,
+    photoSource: snapshot.photoSource || "",
   };
 }
 
@@ -187,10 +250,11 @@ function reportCopyOf(snapshotID, snapshot) {
  *
  * @param {string} reportId The report being created.
  * @param {Object} user The `users` document's fields.
+ * @param {Object=} photo Result of capturePhoto() for this report.
  * @return {?Object} The `reporterSnapshot` map, or null when the profile has
  *     no name, contact number or address to lock.
  */
-function creationCopyOf(reportId, user) {
+function creationCopyOf(reportId, user, photo) {
   const identity = identityOf(user);
   if (!identity.fullName && !identity.contactNumber && !identity.address) {
     return null;
@@ -210,6 +274,7 @@ function creationCopyOf(reportId, user) {
       null : Timestamp.fromMillis(updatedMs),
     source: "creation",
     lockedAt: now,
+    ...photoFieldsOf(photo || {}),
   };
 }
 
@@ -263,6 +328,8 @@ async function latestSnapshot(uid, user) {
     verifiedBy: typeof user.verifiedBy === "string" ? user.verifiedBy : "",
     capturedAt: Timestamp.now(),
     source: "legacy",
+    // The best available: the picture as it is now (there is no earlier one).
+    ...(await capturePhoto(uid, "legacy", identity)),
   };
 
   // Fixed id + create(): a concurrent caller loses harmlessly and we re-read.
@@ -282,10 +349,13 @@ async function latestSnapshot(uid, user) {
  *
  * @param {Object} snapshot A snapshot document's fields.
  * @param {Object} identity The live identity from identityOf().
- * @return {boolean} True when name, contact number or address differ.
+ * @return {boolean} True when name, contact number, address or the picture
+ *     differ. A snapshot taken before pictures were captured has no
+ *     `photoSource` to compare, so it is only stale for a picture when the
+ *     profile has one.
  */
 function snapshotIsStale(snapshot, identity) {
-  return ["fullName", "contactNumber", "address"]
+  return ["fullName", "contactNumber", "address", "photoSource"]
       .some((key) => (snapshot[key] || "") !== (identity[key] || ""));
 }
 
@@ -295,9 +365,10 @@ function snapshotIsStale(snapshot, identity) {
  * @param {Object} after The `users` document after the edit.
  * @param {Object} identity The live identity from identityOf().
  * @param {string[]} changed Readable names of what changed.
+ * @param {Object=} photo Result of capturePhoto() for this snapshot.
  * @return {Object} The `verifiedSnapshots` document's fields.
  */
-function profileEditSnapshot(after, identity, changed) {
+function profileEditSnapshot(after, identity, changed, photo) {
   const updatedMs = millisOf(after.updatedAt);
 
   return {
@@ -310,6 +381,7 @@ function profileEditSnapshot(after, identity, changed) {
     capturedAt: FieldValue.serverTimestamp(),
     source: "profile_edit",
     changed,
+    ...(photo || {}),
   };
 }
 
@@ -368,6 +440,8 @@ async function handleUserUpdated(event) {
     verifiedBy: typeof after.verifiedBy === "string" ? after.verifiedBy : "",
     capturedAt: FieldValue.serverTimestamp(),
     source: "verification",
+    // The picture the Super Admin approved, frozen with the rest.
+    ...(await capturePhoto(uid, event.id, identity)),
   };
 
   // event.id is stable across retries, so a retried run reuses the document.
@@ -407,7 +481,9 @@ async function handleReportCreated(event) {
   if (!snapshot) {
     // Not verified yet. Lock the profile as it is NOW, at creation, so a
     // later edit (or the later verification) cannot change this report.
-    const copy = creationCopyOf(event.params.reportId, user);
+    const photo = await capturePhoto(
+        uid, `creation_${event.params.reportId}`, identityOf(user));
+    const copy = creationCopyOf(event.params.reportId, user, photo);
     if (copy) await stampReportOnce(event.data.ref, copy);
     return;
   }
@@ -417,13 +493,18 @@ async function handleReportCreated(event) {
   // report carries the latest details rather than the previous ones. The
   // trigger's own snapshot (a different id) is just one more audit entry.
   const identity = identityOf(user);
-  if (identity.fullName && snapshotIsStale(snapshot.data, identity)) {
+  // A snapshot with no picture capture (taken before pictures were frozen)
+  // is refreshed too, so this report does not fall back to a live picture.
+  if (identity.fullName &&
+      (snapshotIsStale(snapshot.data, identity) ||
+       snapshot.data.photoCaptured !== true)) {
     const id = `catchup_${event.id}`;
     const ref = getFirestore().collection("users").doc(uid)
         .collection(SNAPSHOTS).doc(id);
 
     try {
-      await ref.create(profileEditSnapshot(user, identity, []));
+      await ref.create(profileEditSnapshot(
+          user, identity, [], await capturePhoto(uid, id, identity)));
     } catch (err) {
       if (err.code !== 6) throw err; // 6 = ALREADY_EXISTS: a retry.
     }
@@ -470,7 +551,9 @@ async function handleUserProfileEdited(event) {
       .collection(SNAPSHOTS).doc(event.id);
 
   try {
-    await ref.create(profileEditSnapshot(after, identity, edit.changed));
+    await ref.create(profileEditSnapshot(
+        after, identity, edit.changed,
+        await capturePhoto(uid, event.id, identity)));
   } catch (err) {
     if (err.code !== 6) throw err; // 6 = ALREADY_EXISTS: a retry, carry on.
   }
@@ -499,6 +582,8 @@ exports.identityOf = identityOf;
 exports.readAddress = readAddress;
 exports.reportCopyOf = reportCopyOf;
 exports.creationCopyOf = creationCopyOf;
+exports.photoFieldsOf = photoFieldsOf;
+exports.PHOTO_FIELDS = PHOTO_FIELDS;
 exports.stampReportOnce = stampReportOnce;
 exports.latestSnapshot = latestSnapshot;
 exports.handleUserUpdated = handleUserUpdated;

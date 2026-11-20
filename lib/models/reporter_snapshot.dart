@@ -46,6 +46,21 @@ class ReporterSnapshot {
   /// one.
   bool get isCreationCapture => source == 'creation';
 
+  /// The profile picture as it was when this copy was taken, kept as a Storage
+  /// path (`profileSnapshots/{uid}/{id}.jpg`) in a folder only the server
+  /// writes, so replacing or deleting the live picture cannot change it.
+  /// '' when the reporter had no picture, or it could not be copied.
+  final String photoPath;
+
+  /// True when the picture capture ran for this copy (whether or not there was
+  /// a picture to keep). False for copies taken before pictures were frozen:
+  /// those have no saved picture, and readers may fall back to the live one.
+  final bool photoCaptured;
+
+  /// This copy holds its own picture: show [photoPath] and never the live
+  /// account's picture.
+  bool get hasFrozenPhoto => photoCaptured;
+
   const ReporterSnapshot({
     required this.snapshotID,
     required this.fullName,
@@ -55,6 +70,8 @@ class ReporterSnapshot {
     this.profileUpdatedAt,
     this.source = '',
     this.lockedAt,
+    this.photoPath = '',
+    this.photoCaptured = false,
   });
 
   bool get hasName => fullName.trim().isNotEmpty;
@@ -77,6 +94,8 @@ class ReporterSnapshot {
       profileUpdatedAt: parseEpochDateTime(map['profileUpdatedAt']),
       source: text('source'),
       lockedAt: parseEpochDateTime(map['lockedAt']),
+      photoPath: text('photoPath'),
+      photoCaptured: map['photoCaptured'] == true,
     );
 
     // An empty map is not a snapshot: nothing was locked.
