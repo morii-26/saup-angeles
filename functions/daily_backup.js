@@ -328,7 +328,7 @@ async function runDailyBackups(db, realMs) {
  */
 exports.setBackupSchedule = onCall({timeoutSeconds: 30}, async (request) => {
   const db = getFirestore();
-  const caller = await backup._internals.resolveCaller(db, request);
+  const caller = await backup.resolveCaller(db, request);
 
   const scope = caller.kind === "dispatcher" ?
     {scope: "dispatcher", serviceID: caller.serviceID} :
@@ -363,7 +363,7 @@ exports.setBackupSchedule = onCall({timeoutSeconds: 30}, async (request) => {
   });
 
   if (outcome.changed) {
-    await backup._internals.auditBackup(
+    await backup.auditBackup(
         db,
         request,
         caller,
