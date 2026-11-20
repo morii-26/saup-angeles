@@ -6,14 +6,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '/models/admin/admin_notification.dart';
 import '/models/backup/backup_audience.dart';
 import '/providers/auth_provider.dart';
+import '/providers/admin/admin_banner_provider.dart';
 import '/providers/admin/admin_notification_provider.dart';
 import '/providers/admin/global_map_provider.dart';
 import '/providers/admin/prank_appeal_provider.dart';
 import '/providers/admin/super_admin_navigation_provider.dart';
 import '/providers/admin/user_verification_provider.dart';
-import '/utils/admin/verification_arrival_snackbar.dart';
+import '/services/audio/report_update_sound.dart';
 import '/utils/super_admin_tabs.dart';
 import '/widgets/admin/admin_alerts_bell.dart';
+import '/widgets/admin/admin_notification_banner.dart';
 import '/widgets/admin/user_review_dialog.dart';
 import '/widgets/common/dashboard_shell.dart';
 import '/widgets/common/session_chip.dart';
@@ -119,29 +121,40 @@ class SuperAdminDashboardPage extends ConsumerWidget {
     // Real-time arrivals: the notifyVerificationArrival Cloud Function writes
     // an admin_notifications document when a citizen finishes setting up or
     // resubmits. Show it the moment it lands.
-    ref.listen<AsyncValue<AdminNotification>>(adminArrivalProvider, (_, next) {
+    ref.listen<AsyncValue<AdminNotification>>(adminArrivalProvider, (
+      previous,
+      next,
+    ) {
+      // A reload or an error keeps the last value; that is not a new alert.
+      if (next.isLoading || next.hasError) return;
+
       final arrival = next.value;
       if (arrival == null || !context.mounted) return;
+      if (previous?.value?.id == arrival.id) return;
 
-      showVerificationArrival(
-        context,
-        arrival,
-        onReview: () {
-          nav.select(SuperAdminTabs.userVerification);
+      // The same "report updated" chime the dispatcher hears. The provider
+      // above only lets genuinely new alerts through, so this rings once per
+      // arrival and never for the backlog loaded at sign-in.
+      ref.read(reportUpdateSoundProvider).play();
 
-          // A profile edit is about one account: open it directly.
-          if (arrival.alertType != VerificationAlertType.profileEdit) return;
-
-          final users = ref.read(citizenUsersProvider).value ?? const [];
-          for (final user in users) {
-            if (user.uid == arrival.userId) {
-              showUserReviewDialog(context, user);
-              return;
-            }
-          }
-        },
-      );
+      // Slides in from the top of the screen (see AdminNotificationBanner).
+      ref.read(adminBannerProvider.notifier).show(arrival);
     });
+
+    // A banner was clicked: read it, go to the verification queue and, when
+    // it is about one account, open that account's review dialog.
+    void openNotification(AdminNotification n) {
+      ref.read(adminNotificationMarksProvider.notifier).markRead(n.id);
+      nav.select(SuperAdminTabs.userVerification);
+
+      final users = ref.read(citizenUsersProvider).value ?? const [];
+      for (final user in users) {
+        if (user.uid == n.userId) {
+          showUserReviewDialog(context, user);
+          return;
+        }
+      }
+    }
 
     // From the All Reports table: open the Global Map on that report.
     void showOnMap(String reportId) {
@@ -154,21 +167,32 @@ class SuperAdminDashboardPage extends ConsumerWidget {
       selectedIndex: selected,
       onSelect: nav.select,
       dividersBefore: const {SuperAdminTabs.allReports, SuperAdminTabs.profile},
+      // Floats above every tab: the notification banners, from the top.
+      overlay: Positioned.fill(
+        child: Stack(
+          children: [AdminNotificationBannerStack(onOpen: openNotification)],
+        ),
+      ),
       badgeCounts: {
         SuperAdminTabs.userVerification: pendingVerifications,
         SuperAdminTabs.prankAppeals: lockedForPranks,
       },
-      // Top right of the header: accounts unverified for 3+ days (the bell),
-      // then the profile chip.
+      // Top right of the header: the notification bell (same pattern as the
+      // Dispatcher's), then the profile chip.
       headerTrailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           const ClockChip(canEdit: true, onDark: true),
           const SizedBox(width: 10),
           AdminAlertsBell(
-            onReview: (user) {
+            onDark: true,
+            onOpen: (item) {
               nav.select(SuperAdminTabs.userVerification);
-              showUserReviewDialog(context, user);
+
+              // An alert about one account opens that account's review
+              // dialog; the digest only switches to the queue.
+              final user = item.user;
+              if (user != null) showUserReviewDialog(context, user);
             },
           ),
           const SizedBox(width: 14),

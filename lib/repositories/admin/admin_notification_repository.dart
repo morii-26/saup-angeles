@@ -16,4 +16,10 @@ abstract class AdminNotificationRepository {
   /// Includes what already existed, so an edit made while no Super Admin was
   /// signed in is still waiting in the bell.
   Stream<List<AdminNotification>> watchProfileEdits({int limit = 50});
+
+  /// The newest alerts about accounts entering the verification queue
+  /// (`new_account`, `resubmission`) and the scheduled `stale_digest`, live.
+  /// Includes what already existed, so the bell keeps a history of them
+  /// instead of only flashing them once as a banner.
+  Stream<List<AdminNotification>> watchVerificationActivity({int limit = 100});
 }

@@ -1,31 +1,37 @@
 import 'package:flutter/material.dart';
-import '/services/clock/app_clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '/models/admin/citizen_user_model.dart';
+import '/models/admin/admin_notification.dart';
 import '/providers/admin/admin_notification_provider.dart';
-import '/utils/admin/date_format.dart';
+import '/services/clock/app_clock.dart';
+import '/utils/admin/admin_notification_style.dart';
 import '/utils/app_colors.dart';
-import '/utils/relative_time.dart';
+import '/utils/notification_time_format.dart';
+import '/widgets/common/dialog_kit.dart';
 
-/// The Super Admin's bell in the dashboard header, beside the profile chip.
+/// The Super Admin's notification bell in the dashboard header, beside the
+/// profile chip. It behaves like the Dispatcher's bell (NotificationBell):
 ///
-/// It lists two kinds of alert, each with a "Review" button that opens that
-/// account's review dialog directly:
-///  * accounts unverified for 3 days or longer (the scheduled
-///    unverified_account_alerts Cloud Function writes one per account). They
-///    disappear by themselves once the account is approved or rejected;
-///  * citizens who edited their profile in the last 7 days (the
-///    notifyProfileEdited Cloud Function). They count in the badge until the
-///    bell has been opened and closed once.
+///  * shows the unread count and a live list of notifications (newest first)
+///    with an unread dot and a timestamp on every row;
+///  * clicking a notification marks it read and calls [onOpen];
+///  * each row has a remove (X) button, with a confirmation;
+///  * "Mark all as read" clears every unread dot at once, and "Clear all"
+///    empties the list. Opening the bell on its own does NOT mark anything
+///    read.
 ///
-/// The badge adds the two counts.
+/// What is read or cleared is remembered per Super Admin on this browser (see
+/// adminNotificationMarksProvider): admin_notifications is write-protected.
 class AdminAlertsBell extends ConsumerStatefulWidget {
-  const AdminAlertsBell({super.key, required this.onReview});
+  const AdminAlertsBell({super.key, required this.onOpen, this.onDark = false});
 
-  /// Called with the account to review; the dashboard switches to the User
-  /// Verification tab and opens the review dialog for it.
-  final void Function(CitizenUser user) onReview;
+  /// Called with the notification that was clicked; the dashboard switches to
+  /// the User Verification tab and, when the alert is about one account,
+  /// opens that account's review dialog.
+  final void Function(AdminBellItem item) onOpen;
+
+  /// True on the dark header of the Super Admin dashboard.
+  final bool onDark;
 
   @override
   ConsumerState<AdminAlertsBell> createState() => _AdminAlertsBellState();
@@ -36,23 +42,73 @@ class _AdminAlertsBellState extends ConsumerState<AdminAlertsBell> {
 
   static const _popoverWidth = 400.0;
 
-  void _review(CitizenUser user) {
+  // ─── Open ───────────────────────────────────────────────────────────────
+
+  /// Marks [item] read and hands it to the dashboard. The menu closes first:
+  /// its rows are disposed with it.
+  void _open(AdminBellItem item) {
     _menu.close();
-    widget.onReview(user);
+
+    ref.read(adminNotificationMarksProvider.notifier).markRead(item.id);
+    widget.onOpen(item);
+  }
+
+  // ─── Remove / clear ─────────────────────────────────────────────────────
+
+  Future<void> _confirmAndRemove(AdminBellItem item) async {
+    // The confirmation is a dialog, which would close the menu anyway.
+    _menu.close();
+
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Remove Notification',
+      message: 'Remove this notification from your list? It is only removed '
+          'for you, on this browser.',
+      confirmLabel: 'Yes, Remove It',
+      cancelLabel: 'No, Keep It',
+      tone: DialogTone.danger,
+    );
+
+    if (!confirmed || !mounted) return;
+
+    ref.read(adminNotificationMarksProvider.notifier).dismiss(item.id);
+  }
+
+  Future<void> _confirmAndClearAll() async {
+    _menu.close();
+
+    final ids = [for (final i in ref.read(adminBellItemsProvider)) i.id];
+    if (ids.isEmpty) return;
+
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Clear All Notifications',
+      message: 'Remove all ${ids.length} notifications from your list? They '
+          'are only removed for you, on this browser. Accounts waiting for '
+          'verification stay in the User Verification tab.',
+      confirmLabel: 'Yes, Clear All',
+      cancelLabel: 'No, Keep Them',
+      tone: DialogTone.danger,
+    );
+
+    if (!confirmed || !mounted) return;
+
+    ref.read(adminNotificationMarksProvider.notifier).dismissAll(ids);
+  }
+
+  void _markAllRead() {
+    final ids = [for (final i in ref.read(adminBellItemsProvider)) i.id];
+
+    ref.read(adminNotificationMarksProvider.notifier).markAllRead(ids);
   }
 
   @override
   Widget build(BuildContext context) {
-    final unverified = ref.watch(
-      unverifiedAccountAlertsProvider.select((alerts) => alerts.length),
-    );
-    final unreadEdits = ref.watch(unreadProfileEditCountProvider);
-    final count = unverified + unreadEdits;
+    final unread = ref.watch(adminUnreadCountProvider);
 
     return MenuAnchor(
       controller: _menu,
-      // The profile updates were on screen: stop counting them.
-      onClose: () => ref.read(profileEditsSeenAtProvider.notifier).markAllSeen(),
+      // Right edges line up: the bell sits at the far right of the header.
       alignmentOffset: const Offset(-(_popoverWidth - 40), 8),
       style: MenuStyle(
         backgroundColor: const WidgetStatePropertyAll(Colors.white),
@@ -69,17 +125,25 @@ class _AdminAlertsBellState extends ConsumerState<AdminAlertsBell> {
       menuChildren: [
         SizedBox(
           width: _popoverWidth,
-          child: _Popover(onReview: _review),
+          child: _Popover(
+            onOpen: _open,
+            onRemove: _confirmAndRemove,
+            onMarkAllRead: _markAllRead,
+            onClearAll: _confirmAndClearAll,
+          ),
         ),
       ],
       builder: (context, controller, _) {
         return Tooltip(
-          message: count == 0
-              ? 'No new notifications'
-              : '$count notification${count == 1 ? '' : 's'}',
+          message:
+              unread == 0 ? 'Notifications' : 'Notifications ($unread unread)',
           child: Material(
-            color: Colors.white,
-            shape: const CircleBorder(side: BorderSide(color: AppColors.border)),
+            color: widget.onDark ? const Color(0xE60A0F1D) : Colors.white,
+            shape: CircleBorder(
+              side: BorderSide(
+                color: widget.onDark ? const Color(0xFF232A3B) : AppColors.border,
+              ),
+            ),
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () =>
@@ -89,16 +153,17 @@ class _AdminAlertsBellState extends ConsumerState<AdminAlertsBell> {
                 height: 40,
                 child: Center(
                   child: Badge(
-                    isLabelVisible: count > 0,
+                    isLabelVisible: unread > 0,
                     backgroundColor: AppColors.error,
                     label: Text(
-                      count > 99 ? '99+' : '$count',
+                      unread > 99 ? '99+' : '$unread',
                       style: const TextStyle(fontSize: 10, color: Colors.white),
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.notifications_outlined,
                       size: 21,
-                      color: AppColors.text1,
+                      color:
+                          widget.onDark ? const Color(0xFFF2F2F2) : AppColors.text1,
                     ),
                   ),
                 ),
@@ -112,255 +177,265 @@ class _AdminAlertsBellState extends ConsumerState<AdminAlertsBell> {
 }
 
 class _Popover extends ConsumerWidget {
-  const _Popover({required this.onReview});
+  const _Popover({
+    required this.onOpen,
+    required this.onRemove,
+    required this.onMarkAllRead,
+    required this.onClearAll,
+  });
 
-  final void Function(CitizenUser user) onReview;
+  final ValueChanged<AdminBellItem> onOpen;
+  final ValueChanged<AdminBellItem> onRemove;
+  final VoidCallback onMarkAllRead;
+  final VoidCallback onClearAll;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final alerts = ref.watch(unverifiedAccountAlertsProvider);
-    final edits = ref.watch(profileEditAlertsProvider);
-    final seenAt = ref.watch(profileEditsSeenAtProvider);
+    final items = ref.watch(adminBellItemsProvider);
+    final unread = ref.watch(adminUnreadCountProvider);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(16, 14, 16, 12),
-          child: Text(
-            'Notifications',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: AppColors.text1,
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+          child: Row(
+            children: [
+              const Text(
+                'Notifications',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.text1,
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (unread > 0)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.brandWith(0.1),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '$unread new',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.brand,
+                    ),
+                  ),
+                ),
+              const Spacer(),
+              if (unread > 0)
+                TextButton(
+                  onPressed: onMarkAllRead,
+                  style: _linkStyle,
+                  child: const Text('Mark all as read'),
+                ),
+            ],
           ),
         ),
         const Divider(height: 1, color: AppColors.border),
-        if (alerts.isEmpty && edits.isEmpty)
+        if (items.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 32, horizontal: 16),
             child: Column(
               children: [
-                Icon(Icons.check_circle_outline,
+                Icon(Icons.notifications_none_rounded,
                     size: 30, color: AppColors.text3),
                 SizedBox(height: 8),
                 Text(
-                  'Nothing needs your attention.',
-                  textAlign: TextAlign.center,
+                  'No notifications',
                   style: TextStyle(fontSize: 13, color: AppColors.text2),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'Account verification and profile updates will appear here.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: AppColors.text3),
                 ),
               ],
             ),
           )
-        else
+        else ...[
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 440),
+            constraints: const BoxConstraints(maxHeight: 420),
             child: SingleChildScrollView(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (alerts.isNotEmpty) ...[
-                    const _SectionLabel('Needs action'),
-                    for (var i = 0; i < alerts.length; i++) ...[
-                      if (i > 0)
-                        const Divider(height: 1, color: AppColors.border),
-                      _AlertTile(
-                        alert: alerts[i],
-                        onReview: () => onReview(alerts[i].user),
-                      ),
-                    ],
-                  ],
-                  if (edits.isNotEmpty) ...[
-                    if (alerts.isNotEmpty)
+                  for (var i = 0; i < items.length; i++) ...[
+                    if (i > 0)
                       const Divider(height: 1, color: AppColors.border),
-                    const _SectionLabel('Profile updates'),
-                    for (var i = 0; i < edits.length; i++) ...[
-                      if (i > 0)
-                        const Divider(height: 1, color: AppColors.border),
-                      _ProfileEditTile(
-                        item: edits[i],
-                        unread: (edits[i].alert.createdAt
-                                    ?.millisecondsSinceEpoch ??
-                                0) >
-                            seenAt,
-                        onReview: () => onReview(edits[i].user),
-                      ),
-                    ],
+                    _PopoverItem(
+                      item: items[i],
+                      onOpen: () => onOpen(items[i]),
+                      onRemove: () => onRemove(items[i]),
+                    ),
                   ],
                 ],
               ),
             ),
           ),
+          const Divider(height: 1, color: AppColors.border),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+              child: TextButton(
+                onPressed: onClearAll,
+                style: _linkStyle,
+                child: const Text('Clear all'),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
+
+  static final _linkStyle = TextButton.styleFrom(
+    foregroundColor: AppColors.brand,
+    padding: const EdgeInsets.symmetric(horizontal: 8),
+    minimumSize: const Size(0, 32),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+  );
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-      child: Text(
-        text.toUpperCase(),
-        style: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.6,
-          color: AppColors.text3,
-        ),
-      ),
-    );
-  }
-}
-
-/// "Maria Cruz updated their profile (name and address)." with how long ago
-/// it happened and a Review button. A dot marks the ones not seen yet.
-class _ProfileEditTile extends StatelessWidget {
-  const _ProfileEditTile({
+class _PopoverItem extends StatelessWidget {
+  const _PopoverItem({
     required this.item,
-    required this.unread,
-    required this.onReview,
+    required this.onOpen,
+    required this.onRemove,
   });
 
-  final ProfileEditAlert item;
-  final bool unread;
-  final VoidCallback onReview;
+  final AdminBellItem item;
+  final VoidCallback onOpen;
+  final VoidCallback onRemove;
 
-  static const _teal = Color(0xFF00695C);
+  /// The sentence shown for the alert. "Unverified for 3 days" is worded from
+  /// the account's real age today (the alert's own number is from the day it
+  /// was written), falling back to the alert's when the date is unknown.
+  String get _message {
+    final alert = item.notification;
+    if (alert.alertType != VerificationAlertType.unverifiedThreeDays) {
+      return alert.message;
+    }
+
+    final created = item.user?.createdAt;
+    final days = created == null
+        ? alert.daysUnverified
+        : AppClock.now().difference(created).inDays;
+    final fullName = item.user?.fullName ?? '';
+    final name = fullName.isEmpty ? alert.userName : fullName;
+
+    return 'Account $name has been unverified for $days '
+        '${days == 1 ? 'day' : 'days'}. Action required.';
+  }
 
   @override
   Widget build(BuildContext context) {
-    final at = item.alert.createdAt;
+    final style = adminNotificationStyleFor(item.notification);
+    final at = item.notification.createdAt;
+    final unread = !item.isRead;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: _teal.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(
-              Icons.manage_accounts_outlined,
-              size: 17,
-              color: _teal,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.alert.message,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
-                    color: AppColors.text1,
-                  ),
+    return Ink(
+      color: unread ? style.color.withValues(alpha: 0.05) : null,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 11, 8, 11),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: style.color.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                if (at != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    updatedAgoLabel(at, AppClock.now()),
-                    style: const TextStyle(
-                      fontSize: 11.5,
+                child: Icon(style.icon, size: 17, color: style.color),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            style.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight:
+                                  unread ? FontWeight.w700 : FontWeight.w600,
+                              color: style.color,
+                            ),
+                          ),
+                        ),
+                        if (unread)
+                          Container(
+                            margin: const EdgeInsets.only(left: 8),
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: style.color,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      _message,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        height: 1.35,
+                        color: AppColors.text1,
+                      ),
+                    ),
+                    if (at != null) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        formatNotificationTimestamp(at),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.text2,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: onRemove,
+                borderRadius: BorderRadius.circular(12),
+                child: const Tooltip(
+                  message: 'Remove notification',
+                  child: Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 18,
                       color: AppColors.text2,
                     ),
                   ),
-                ],
-              ],
-            ),
-          ),
-          if (unread)
-            const Padding(
-              padding: EdgeInsets.only(top: 6, right: 4),
-              child: Icon(Icons.circle, size: 8, color: AppColors.error),
-            ),
-          const SizedBox(width: 4),
-          TextButton(onPressed: onReview, child: const Text('Review')),
-        ],
-      ),
-    );
-  }
-}
-
-class _AlertTile extends StatelessWidget {
-  const _AlertTile({required this.alert, required this.onReview});
-
-  final UnverifiedAccountAlert alert;
-  final VoidCallback onReview;
-
-  @override
-  Widget build(BuildContext context) {
-    // The account's real age today (the alert's own number is from the day it
-    // was written), falling back to the alert's when the date is unknown.
-    final created = alert.user.createdAt;
-    final days = created == null
-        ? alert.alert.daysUnverified
-        : AppClock.now().difference(created).inDays;
-    final name = alert.user.fullName.isEmpty
-        ? alert.alert.userName
-        : alert.user.fullName;
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: AppColors.error.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Icon(
-              Icons.hourglass_bottom,
-              size: 17,
-              color: AppColors.error,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Account $name has been unverified for $days '
-                  '${days == 1 ? 'day' : 'days'}. Action required.',
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.text1,
-                  ),
                 ),
-                if (created != null) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    'Registered ${formatDate(created)}',
-                    style: const TextStyle(fontSize: 11.5, color: AppColors.text2),
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          TextButton(onPressed: onReview, child: const Text('Review')),
-        ],
+        ),
       ),
     );
   }

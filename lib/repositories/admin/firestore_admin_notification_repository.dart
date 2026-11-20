@@ -50,15 +50,37 @@ class FirestoreAdminNotificationRepository
     return _watchByType(VerificationAlertType.profileEdit, limit);
   }
 
-  // One equality filter and no orderBy, so no composite index is needed;
-  // the newest-first sort happens here.
+  @override
+  Stream<List<AdminNotification>> watchVerificationActivity({int limit = 100}) {
+    return _watchByTypes(const [
+      VerificationAlertType.newAccount,
+      VerificationAlertType.resubmission,
+      VerificationAlertType.staleDigest,
+    ], limit);
+  }
+
   Stream<List<AdminNotification>> _watchByType(
     VerificationAlertType type,
     int limit,
   ) {
-    return _firestore
-        .collection('admin_notifications')
-        .where('alertType', isEqualTo: type.code)
+    return _watchByTypes([type], limit);
+  }
+
+  // One filter on alertType and no orderBy, so no composite index is needed;
+  // the newest-first sort happens here.
+  Stream<List<AdminNotification>> _watchByTypes(
+    List<VerificationAlertType> types,
+    int limit,
+  ) {
+    final collection = _firestore.collection('admin_notifications');
+    final query = types.length == 1
+        ? collection.where('alertType', isEqualTo: types.single.code)
+        : collection.where(
+            'alertType',
+            whereIn: [for (final t in types) t.code],
+          );
+
+    return query
         .limit(limit)
         .snapshots()
         .map((snapshot) {
