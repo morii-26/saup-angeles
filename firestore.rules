@@ -600,6 +600,19 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Status of the daily automatic backup (functions/daily_backup.js): the
+    // last attempt, last success and last error for each backup scope
+    // ('system' or 'station-<serviceID>'). Same visibility as `backups`: a
+    // Super Admin reads all of them, a dispatcher only their own station's.
+    // Written ONLY by Cloud Functions.
+    match /backup_status/{id} {
+      allow read: if isSuperAdmin()
+        || (isDispatcher() && dispatcherServiceID() != ''
+            && resource.data.get('scope', '') == 'dispatcher'
+            && resource.data.get('serviceID', '') == dispatcherServiceID());
+      allow write: if false;
+    }
+
     // Notifications for Super Admins. Written ONLY by Cloud Functions
     // (Admin SDK bypasses rules), so no client can write or delete them.
     match /admin_notifications/{id} {
@@ -947,8 +960,8 @@ service cloud.firestore {
         // the case). Status and ETA stay with the leader / allowed sub-leader.
         || (
           isResponseParticipant()
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['responderNotes', 'responderAttachments'])
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['responderNotes', 'responderAttachments'])
           && notesChangeAllowed()
           && attachmentsChangeAllowed()
         )
@@ -972,8 +985,8 @@ service cloud.firestore {
         || (
           isDispatcher() && dispatcherServiceID() != ''
           && resource.data.get('serviceID', '') == dispatcherServiceID()
-          && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['assignedTo', 'assignedResponderName',
+          && request.resource.data.diff(resource.data)
+               .affectedKeys().hasOnly(['assignedTo', 'assignedResponderName',
                          'assignedPartnerID', 'assignedPartnerName',
                          // NEW [teams]: the assigned team (null for a single
                          // responder). participantIDs, subLeaderID and the two
@@ -1187,7 +1200,8 @@ service cloud.firestore {
           'system',      // [bootstrap] server-only
           'counters',    // [login codes] server-only
           'loginAttempts', // [sign-in brute-force guard] server-only
-          'backups'      // [backup] server-written, own rule above
+          'backups',     // [backup] server-written, own rule above
+          'backup_status' // [backup] server-written, own rule above
         ]);
     }
   }
