@@ -150,7 +150,11 @@ function isArchivablePath(path, uid) {
   if (path.startsWith(`${ARCHIVE_ROOT}/`)) return false;
 
   const lower = path.toLowerCase();
-  if (!lower.includes("profile")) return false;
+  // Anything that looks like an identity document / attachment is never a
+  // profile picture, whatever else its path says.
+  if (/(document|verif|licen[sc]e|passport|valid|attach|medical|\bid[_\-./])/
+      .test(lower)) return false;
+  if (!/(profile|avatar|photo|picture|pfp)/.test(lower)) return false;
 
   return path.split("/").some((segment) => {
     const stem = segment.replace(/\.[^.]+$/, "");

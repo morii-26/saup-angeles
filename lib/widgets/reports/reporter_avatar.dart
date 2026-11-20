@@ -46,9 +46,17 @@ class ReporterAvatar extends ConsumerWidget {
     final frozen = snapshot;
 
     if (frozen != null && frozen.photoCaptured) {
-      final path = frozen.photoPath;
-      final url =
-          path.isEmpty ? null : ref.watch(reporterPhotoUrlProvider(path)).value;
+      // 1) the archived copy; 2) when the server could not copy it (path is
+      // empty), the picture value that was on the account at that moment,
+      // which is still far better than initials. The LIVE account is never
+      // consulted here.
+      final shown = frozen.photoPath.isNotEmpty
+          ? frozen.photoPath
+          : frozen.photoSource;
+
+      final url = shown.isEmpty
+          ? null
+          : ref.watch(reporterPhotoUrlProvider(shown)).value;
 
       return Tooltip(
         message: 'Reporter profile picture, as saved in the locked profile '

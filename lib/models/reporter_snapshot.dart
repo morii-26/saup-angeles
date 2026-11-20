@@ -57,6 +57,15 @@ class ReporterSnapshot {
   /// those have no saved picture, and readers may fall back to the live one.
   final bool photoCaptured;
 
+  /// The picture value the copy was taken from (the reporter's stored
+  /// `profileURL` at that moment). Only a fallback for display when
+  /// [photoPath] is empty because the server could not copy the file.
+  final String photoSource;
+
+  /// Why the server could not copy the picture (`path_not_allowed`,
+  /// `source_not_allowed`, `copy_failed`, ...). Empty when it worked.
+  final String photoCaptureError;
+
   /// This copy holds its own picture: show [photoPath] and never the live
   /// account's picture.
   bool get hasFrozenPhoto => photoCaptured;
@@ -72,6 +81,8 @@ class ReporterSnapshot {
     this.lockedAt,
     this.photoPath = '',
     this.photoCaptured = false,
+    this.photoSource = '',
+    this.photoCaptureError = '',
   });
 
   bool get hasName => fullName.trim().isNotEmpty;
@@ -96,6 +107,8 @@ class ReporterSnapshot {
       lockedAt: parseEpochDateTime(map['lockedAt']),
       photoPath: text('photoPath'),
       photoCaptured: map['photoCaptured'] == true,
+      photoSource: text('photoSource'),
+      photoCaptureError: text('photoCaptureError'),
     );
 
     // An empty map is not a snapshot: nothing was locked.

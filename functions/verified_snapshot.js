@@ -246,6 +246,9 @@ function photoFieldsOf(snapshot) {
     photoCaptured: true,
     photoPath: snapshot.photoPath || null,
     photoSource: snapshot.photoSource || "",
+    // Why the copy failed, so a missing photoPath is explained on the report.
+    ...(snapshot.photoCaptureError ?
+      {photoCaptureError: snapshot.photoCaptureError} : {}),
   };
 }
 

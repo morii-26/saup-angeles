@@ -55,6 +55,8 @@ test("only the user's own profile pictures may be archived", () => {
   assert.equal(isArchivablePath("profile_pictures/u1.png", "u1"), true);
   assert.equal(isArchivablePath("users/u1/profile/avatar.jpg", "u1"), true);
   assert.equal(isArchivablePath("profile_pictures/u1_v2.jpg", "u1"), true);
+  assert.equal(isArchivablePath("users/u1/avatar.jpg", "u1"), true);
+  assert.equal(isArchivablePath("users/u1/photo.png", "u1"), true);
 
   // Someone else's picture, a verification document, the archive itself.
   assert.equal(isArchivablePath("profile_pictures/u2.png", "u1"), false);
