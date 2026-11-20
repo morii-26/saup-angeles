@@ -138,7 +138,7 @@ class _RestoreBackupDialogState extends ConsumerState<RestoreBackupDialog> {
 
     return AppDialogShell(
       title: 'Restore From Backup',
-      subtitle: 'Saved ${formatDateTime(widget.backup.createdAt)}'
+      subtitle: 'Saved ${formatDateTime(widget.backup.savedAt)}'
           '${widget.backup.createdByName.isEmpty ? '' : ' by ${widget.backup.createdByName}'}',
       icon: Icons.settings_backup_restore,
       size: AppDialogSize.wide,

@@ -60,6 +60,7 @@ const {
 } = require("firebase-admin/firestore");
 const {getStorage} = require("firebase-admin/storage");
 
+const {appNowMs} = require("./app_clock");
 const {AuditAction, AuditCategory} = require("./audit");
 const media = require("./backup_media");
 const mediaLogic = require("./backup_media_logic");
@@ -400,6 +401,12 @@ async function* iterate(query) {
  * @param {string[]} args.parts Any of "reports", "audits".
  * @param {string} args.label "manual", "pre_restore" or "daily".
  * @param {number=} args.mediaBudgetMs Time allowed for new media copies.
+ * @param {number=} args.appMs What the shared app clock (system/appClock)
+ *     reads now; read from Firestore when not given. It names the file and
+ *     is stored as `appCreatedAt`, so a backup carries the dashboard clock's
+ *     date and time. `createdAt` stays the real server time: it orders the
+ *     backups and decides which automatic ones are pruned, and that must not
+ *     change when somebody moves the dashboard clock.
  * @return {Promise<Object>} The metadata that was stored (with `id`).
  */
 async function takeBackup({
@@ -409,11 +416,15 @@ async function takeBackup({
   parts,
   label,
   mediaBudgetMs = MEDIA_BUDGET_MS,
+  appMs,
 }) {
   const bucket = getStorage().bucket();
   const ref = db.collection(BACKUPS).doc();
   const id = ref.id;
-  const stamp = new Date().toISOString();
+  const realMs = Date.now();
+  const appMsNow = Number.isFinite(appMs) ?
+    appMs : await appNowMs(db, realMs);
+  const stamp = new Date(appMsNow).toISOString();
   const safeStamp = stamp.replace(/[:.]/g, "-");
   const storagePath = `${BACKUPS}/${scopeKey(scope)}/${id}.ndjson`;
   const filename = `saup-angeles-${scopeKey(scope)}-${safeStamp}.ndjson`;
@@ -465,6 +476,7 @@ async function takeBackup({
       app: "saup-angeles",
       backupId: id,
       createdAt: stamp,
+      realCreatedAt: new Date(realMs).toISOString(),
       scope: scope.scope,
       serviceID: scope.serviceID,
       parts,
@@ -521,6 +533,7 @@ async function takeBackup({
     filename,
     label,
     formatVersion: FORMAT_VERSION,
+    appCreatedAt: Timestamp.fromMillis(appMsNow),
     createdBy: caller.uid,
     createdByName: caller.name,
     createdByRole: caller.kind,

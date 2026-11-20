@@ -108,7 +108,11 @@ class _BodyState extends ConsumerState<_Body> {
     final custom = AppClock.instance.settings.isCustom;
     final health = status.health(real, customClock: custom);
 
-    final success = status.lastSuccessAt;
+    // Shown by the dashboard clock, like the "next backup" beside it; an
+    // older status without it falls back to the real time.
+    final success = status.lastSuccessShown;
+    final shownNow =
+        status.lastSuccessAppAt != null ? AppClock.now() : real;
     final what = audience.isSuperAdmin
         ? 'the reports and audit logs of the whole system'
         : 'your station\'s reports and responses';
@@ -185,7 +189,7 @@ class _BodyState extends ConsumerState<_Body> {
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(relativeTimeLabel(success, real), style: _value),
+                        Text(relativeTimeLabel(success, shownNow), style: _value),
                         Text(
                           '${formatDateTime(success)}'
                           '${status.lastSizeBytes > 0 ? ' - ${formatBytes(status.lastSizeBytes)}' : ''}',

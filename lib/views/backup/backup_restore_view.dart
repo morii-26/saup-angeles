@@ -60,7 +60,7 @@ class _BackupRestoreViewState extends ConsumerState<BackupRestoreView> {
     final confirmed = await showConfirmDialog(
       context,
       title: 'Delete This Backup?',
-      message: 'The saved copy from ${formatDateTime(backup.createdAt)} will '
+      message: 'The saved copy from ${formatDateTime(backup.savedAt)} will '
           'be removed for good. Your live reports and audit logs are not '
           'affected.',
       confirmLabel: 'Delete Backup',
@@ -285,7 +285,7 @@ class _BackupTable extends StatelessWidget {
         for (final b in backups)
           DataRow(
             cells: [
-              DataCell(Text(formatDateTime(b.createdAt))),
+              DataCell(Text(formatDateTime(b.savedAt))),
               DataCell(_TypeChip(b)),
               DataCell(Text(describeContents(b))),
               DataCell(Text(formatBytes(b.totalBytes))),

@@ -33,6 +33,7 @@ class BackupStatus {
     this.lastResult = '',
     this.lastAttemptAt,
     this.lastSuccessAt,
+    this.lastSuccessAppAt,
     this.lastSuccessDate = '',
     this.lastBackupId,
     this.lastError = '',
@@ -67,6 +68,10 @@ class BackupStatus {
   final String lastResult;
   final DateTime? lastAttemptAt;
   final DateTime? lastSuccessAt;
+
+  /// The last success by the dashboard clock (custom date and time when one
+  /// is set). Missing on statuses written before this existed.
+  final DateTime? lastSuccessAppAt;
 
   /// The app-clock date (yyyy-MM-dd, Philippine time) of the last success.
   final String lastSuccessDate;
@@ -117,6 +122,7 @@ class BackupStatus {
       lastResult: text('lastStatus'),
       lastAttemptAt: parseEpochDateTime(map['lastAttemptAt']),
       lastSuccessAt: parseEpochDateTime(map['lastSuccessAt']),
+      lastSuccessAppAt: parseEpochDateTime(map['lastSuccessAppAt']),
       lastSuccessDate: text('lastSuccessDate'),
       lastBackupId: text('lastBackupId').isEmpty ? null : text('lastBackupId'),
       lastError: text('lastError'),
@@ -130,6 +136,10 @@ class BackupStatus {
       lastSizeBytes: number('lastSizeBytes', 0),
     );
   }
+
+  /// The last success as the dashboards should show it: by the dashboard
+  /// clock, else (older status) by the real clock.
+  DateTime? get lastSuccessShown => lastSuccessAppAt ?? lastSuccessAt;
 
   bool isRunning(DateTime realNow) {
     final since = runningSince;

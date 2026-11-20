@@ -57,7 +57,14 @@ class BackupRecord {
   /// restore) or 'daily' (the automatic daily backup).
   final String label;
   final String createdByName;
+
+  /// Real (server) time the backup was saved. Orders the list; never moved
+  /// by the dashboard clock.
   final DateTime? createdAt;
+
+  /// The same moment by the dashboard clock (custom date and time when one is
+  /// set). Missing on backups made before this existed.
+  final DateTime? appCreatedAt;
 
   /// The pictures, videos and other files saved INSIDE this backup (not just
   /// their links). Empty for backups made before media was archived.
@@ -73,8 +80,12 @@ class BackupRecord {
     required this.label,
     required this.createdByName,
     required this.createdAt,
+    this.appCreatedAt,
     this.media = const BackupMedia(),
   });
+
+  /// The time to show people: the dashboard clock's, else the real one.
+  DateTime? get savedAt => appCreatedAt ?? createdAt;
 
   /// Documents plus the media they point at.
   int get totalBytes => sizeBytes + media.bytes;
@@ -106,6 +117,7 @@ class BackupRecord {
       label: map['label'] as String? ?? 'manual',
       createdByName: map['createdByName'] as String? ?? '',
       createdAt: (map['createdAt'] as Timestamp?)?.toDate(),
+      appCreatedAt: (map['appCreatedAt'] as Timestamp?)?.toDate(),
       media: BackupMedia.fromMap(map['media']),
     );
   }

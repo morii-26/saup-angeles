@@ -12,7 +12,10 @@
  *
  * "The day" is the shared app clock's date (system/appClock, see
  * app_clock.js), so a custom date or time set in the dashboards is respected
- * exactly like in the other scheduled jobs.
+ * exactly like in the other scheduled jobs. The clock is read again on every
+ * check, so changing it in the dashboard takes effect within
+ * CHECK_EVERY_MINUTES. What a backup records follows the clock too: its
+ * file name and `appCreatedAt`, and `lastSuccessAppAt` on the status.
  *
  * The backup itself is backup.js takeBackup(): the same NDJSON file, the
  * same `backups` metadata document, so an automatic backup lists, downloads
@@ -247,12 +250,15 @@ async function runTarget({db, target, realMs, appMs}) {
       parts,
       label: LABEL,
       mediaBudgetMs: DAILY_MEDIA_BUDGET_MS,
+      appMs,
     });
 
     await ref.set({
       lastStatus: "success",
       lastAttemptAt: Timestamp.fromMillis(realMs),
       lastSuccessAt: FieldValue.serverTimestamp(),
+      // The same moment by the dashboard clock: what the dashboards show.
+      lastSuccessAppAt: Timestamp.fromMillis(appMs),
       lastSuccessDate: claim.dateKey,
       lastBackupId: meta.id,
       lastCounts: meta.counts,
@@ -269,6 +275,7 @@ async function runTarget({db, target, realMs, appMs}) {
       scope: scope.scope,
       serviceID: scope.serviceID,
       appDate: claim.dateKey,
+      appTime: new Date(appMs).toISOString(),
     });
 
     await prune(db, scope);
