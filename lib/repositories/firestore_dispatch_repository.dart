@@ -134,10 +134,18 @@ class FirestoreDispatchRepository implements DispatchRepository {
   }
 
   @override
-  Future<ResponderCredentials?> addResponder(
+  Future<ResponderCredentials> addResponder(
     ResponderModel responder, {
     String? temporaryPassword,
   }) async {
+    // Non-loginable accounts and partner officers can no longer be created.
+    // The Cloud Function refuses them too; this fails fast before the call.
+    if (!responder.canLogin || responder.isPartner) {
+      throw ArgumentError(
+        'Only responders with a login can be created.',
+      );
+    }
+
     final callable = _functions.httpsCallable('createResponder');
 
     // Let FirebaseFunctionsException propagate unchanged — DispatchViewModel
@@ -149,19 +157,11 @@ class FirestoreDispatchRepository implements DispatchRepository {
       'contactNumber': responder.contactNumber,
       'role': responder.role.name,
       'isTeamLeader': responder.isTeamLeader,
-      // false = profile only: the function skips the Auth user and the
-      // credentials email. Sent as an explicit boolean either way.
-      'canLogin': responder.canLogin,
-      if (responder.canLogin &&
-          temporaryPassword != null &&
-          temporaryPassword.isNotEmpty)
+      if (temporaryPassword != null && temporaryPassword.isNotEmpty)
         'temporaryPassword': temporaryPassword,
     });
 
     final data = Map<String, dynamic>.from(result.data as Map);
-
-    // Nothing to hand over: there is no sign-in.
-    if (!responder.canLogin) return null;
 
     return ResponderCredentials(
       responderCode: data['responderCode'] as String? ?? '',
@@ -169,25 +169,6 @@ class FirestoreDispatchRepository implements DispatchRepository {
       temporaryPassword: data['temporaryPassword'] as String,
       emailSent: data['emailSent'] == true,
     );
-  }
-
-  @override
-  Future<String> addPartnerOfficer(ResponderModel partner) async {
-    final callable = _functions.httpsCallable('createPartnerOfficer');
-
-    // Same convention as addResponder: FirebaseFunctionsException propagates
-    // unchanged so the form can switch on .code.
-    final result = await callable.call({
-      'fullName': partner.fullName,
-      'badgeNumber': partner.badgeNumber,
-      'rank': partner.rank,
-      'unit': partner.unit,
-      'contactNumber': partner.contactNumber,
-    });
-
-    final data = Map<String, dynamic>.from(result.data as Map);
-
-    return data['partnerId'] as String? ?? '';
   }
 
   @override

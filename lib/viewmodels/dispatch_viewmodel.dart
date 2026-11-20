@@ -7,7 +7,6 @@ import '/state/dispatch_state.dart';
 import '/models/responder_credentials.dart';
 import '/models/responder_model.dart';
 import '../enum/responder_role.dart';
-import '/enum/emergency_type.dart';
 import '/repositories/dispatch_repository.dart';
 import '/providers/repository_provider.dart';
 import '/providers/auth_provider.dart';
@@ -140,8 +139,8 @@ class DispatchViewModel extends Notifier<DispatchState> {
   // CREATE
   //--------------------------------------------------------------------------
 
-  /// Null for a non-loginable responder: there are no credentials to show.
-  Future<ResponderCredentials?> addResponder(
+  /// Creates a responder WITH a login and returns their sign-in details.
+  Future<ResponderCredentials> addResponder(
     ResponderModel responder, {
     String? temporaryPassword,
   }) async {
@@ -182,38 +181,6 @@ class DispatchViewModel extends Notifier<DispatchState> {
     } catch (e) {
       // Only the exception text is stored; credentials never reach state.
       state = state.copyWith(errorMessage: 'Failed to create responder: $e');
-      rethrow;
-    }
-  }
-
-  //--------------------------------------------------------------------------
-  // CREATE PARTNER OFFICER (police buddy system)
-  //--------------------------------------------------------------------------
-
-  /// Adds a non-login partner profile. The server enforces police-only and
-  /// copies the dispatcher's station; the checks here just fail fast.
-  Future<void> addPartnerOfficer(ResponderModel partner) async {
-    final repository = _repository;
-    final dispatcher = ref.read(currentDispatcherProvider);
-
-    if (repository == null || dispatcher == null) {
-      const message = 'No authenticated dispatcher.';
-      state = state.copyWith(errorMessage: message);
-      throw Exception(message);
-    }
-
-    if (dispatcher.department != EmergencyType.police) {
-      const message = 'Only police dispatchers can add partner officers.';
-      state = state.copyWith(errorMessage: message);
-      throw Exception(message);
-    }
-
-    try {
-      await repository.addPartnerOfficer(partner);
-      await loadResponders();
-      state = state.copyWith(errorMessage: null);
-    } catch (e) {
-      state = state.copyWith(errorMessage: 'Failed to add partner officer: $e');
       rethrow;
     }
   }

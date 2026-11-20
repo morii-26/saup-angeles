@@ -59,19 +59,14 @@ abstract class DispatchRepository {
   /// generated one), otherwise the `createResponder` Cloud Function generates
   /// one. It is only available in this return value.
   ///
-  /// A NON-LOGINABLE responder ([ResponderModel.canLogin] false) is created
-  /// as a profile only: no Firebase Auth user, no password and no credentials
-  /// email, so this returns null for it.
-  Future<ResponderCredentials?> addResponder(
+  /// Every responder is created with a login (a Firebase Auth user, a
+  /// password and a credentials email). Non-loginable profiles can no longer
+  /// be created: a [ResponderModel] with `canLogin: false` is refused with an
+  /// [ArgumentError].
+  Future<ResponderCredentials> addResponder(
     ResponderModel responder, {
     String? temporaryPassword,
   });
-
-  /// Creates a non-login partner officer profile (police buddy system) via
-  /// the `createPartnerOfficer` Cloud Function and returns its id. No Auth
-  /// account is created and nothing is emailed. The station is inherited from
-  /// the signed-in dispatcher on the server.
-  Future<String> addPartnerOfficer(ResponderModel partner);
 
   Future<void> updateResponder(ResponderModel responder);
 

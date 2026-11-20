@@ -18,13 +18,10 @@ import '/utils/validators.dart';
 import '/widgets/common/dialog_kit.dart';
 
 class ResponderForm extends ConsumerStatefulWidget {
+  /// Null = create a new (always loginable) responder; otherwise edit this one.
   final ResponderModel? responder;
 
-  /// Shown at the top of the dialog body (the Primary / Partner switch for
-  /// police dispatchers).
-  final Widget? modeSelector;
-
-  const ResponderForm({super.key, this.responder, this.modeSelector});
+  const ResponderForm({super.key, this.responder});
 
   @override
   ConsumerState<ResponderForm> createState() => _ResponderFormState();
@@ -57,10 +54,10 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
   // Team Leader designation (see ResponderModel.isTeamLeader).
   bool _isTeamLeader = false;
 
-  // "Can Log In" vs "Non-Loginable Account". Chosen when creating, then fixed
-  // for the life of the profile (see ResponderModel.canLogin), so an edit just
-  // follows the stored value.
-  bool _canLogin = true;
+  // Responders are always created with a login. Only a LEGACY non-loginable
+  // profile (created before that option was removed) can be opened here, and
+  // only to edit it: it has no email, so that field stays hidden.
+  bool get _canLogin => widget.responder?.canLogin ?? true;
 
   //--------------------------------------------------------------------------
   // SUBMISSION STATE
@@ -82,7 +79,6 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
       _contactController.text = widget.responder!.contactNumber;
       _selectedRole = widget.responder!.role;
       _isTeamLeader = widget.responder!.isTeamLeader;
-      _canLogin = widget.responder!.canLogin;
     }
   }
 
@@ -131,7 +127,7 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
 
     // Cleaned values: collapsed spaces, lower-case email, canonical phone.
     final cleanName = Validators.clean(_nameController.text);
-    // A non-loginable account has no email: nothing is sent anywhere.
+    // A legacy non-loginable profile has no email to edit.
     final cleanEmail =
         _canLogin ? _emailController.text.trim().toLowerCase() : '';
     final cleanPhone = PhoneNumber.normalize(_contactController.text)!;
@@ -150,40 +146,30 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
           isActive: true,
           createdAt: AppClock.realNow(),
           isTeamLeader: _isTeamLeader,
-          canLogin: _canLogin,
         );
 
         final password = _passwordController.text;
 
         final credentials = await notifier.addResponder(
           responder,
-          // Empty = let the server create one. Never sent for a non-loginable
-          // account (there is no sign-in to give a password to).
-          temporaryPassword: _canLogin && password.isNotEmpty ? password : null,
+          // Empty = let the server create one.
+          temporaryPassword: password.isNotEmpty ? password : null,
         );
 
         if (!mounted) return;
 
         // Show the generated sign-in details once, before closing the form.
-        // A non-loginable account has none.
-        if (credentials != null) {
-          await showResponderCredentialsDialog(
-            context,
-            fullName: responder.fullName,
-            credentials: credentials,
-          );
+        await showResponderCredentialsDialog(
+          context,
+          fullName: responder.fullName,
+          credentials: credentials,
+        );
 
-          if (!mounted) return;
-        }
+        if (!mounted) return;
 
         Navigator.pop(context);
 
-        SnackbarHelper.showSuccess(
-          context,
-          _canLogin
-              ? 'Responder account created.'
-              : 'Non-loginable responder added.',
-        );
+        SnackbarHelper.showSuccess(context, 'Responder account created.');
       } else {
         // UPDATE
 
@@ -301,7 +287,7 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
       ),
 
       //------------------------------------------------------------------
-      // EMAIL (only an account that can sign in has one)
+      // EMAIL (hidden only for a legacy non-loginable profile being edited)
       //------------------------------------------------------------------
       if (_canLogin)
       TextFormField(
@@ -397,7 +383,7 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
       //------------------------------------------------------------------
       // FIRST PASSWORD (create only)
       //------------------------------------------------------------------
-      if (isCreate && _canLogin)
+      if (isCreate)
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -450,15 +436,10 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
     ];
 
     return AppDialogShell(
-      title: isCreate
-          ? (_canLogin ? 'Create Responder Account' : 'Add Non-Loginable Responder')
-          : 'Edit Responder',
+      title: isCreate ? 'Create Responder Account' : 'Edit Responder',
       subtitle: isCreate
-          ? (_canLogin
-              ? 'Enter the responder\'s details. A first password is created '
-                  'automatically and emailed to them.'
-              : 'Enter the responder\'s details. No sign-in is created and '
-                  'nothing is emailed.')
+          ? 'Enter the responder\'s details. A first password is created '
+              'automatically and emailed to them.'
           : 'Update the responder\'s details below.',
       icon: isCreate ? Icons.person_add_alt_1_outlined : Icons.edit_outlined,
       iconColor: AppColors.active,
@@ -470,9 +451,7 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
           onPressed: _isSubmitting ? null : () => Navigator.pop(context),
         ),
         DialogButton(
-          label: isCreate
-              ? (_canLogin ? 'Create Account' : 'Add Responder')
-              : 'Save Changes',
+          label: isCreate ? 'Create Account' : 'Save Changes',
           busyLabel: isCreate ? 'Creating…' : 'Saving…',
           icon: Icons.check,
           busy: _isSubmitting,
@@ -489,49 +468,6 @@ class _ResponderFormState extends ConsumerState<ResponderForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (widget.modeSelector != null) ...[
-              widget.modeSelector!,
-              const SizedBox(height: 20),
-            ],
-            // Account type: only when creating. A profile cannot change later
-            // because the login (or the lack of one) is created with it.
-            if (isCreate) ...[
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<bool>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(
-                      value: true,
-                      icon: Icon(Icons.verified_user_outlined),
-                      label: Text('Can Log In'),
-                    ),
-                    ButtonSegment(
-                      value: false,
-                      icon: Icon(Icons.person_off_outlined),
-                      label: Text('Non-Loginable Account'),
-                    ),
-                  ],
-                  selected: {_canLogin},
-                  onSelectionChanged: _isSubmitting
-                      ? null
-                      : (selection) =>
-                          setState(() => _canLogin = selection.first),
-                ),
-              ),
-              if (!_canLogin) ...[
-                const SizedBox(height: 12),
-                const DialogCallout(
-                  tone: DialogTone.info,
-                  icon: Icons.info_outline,
-                  title: 'No sign-in',
-                  message: 'This responder cannot sign in or receive an '
-                      'email. They can be added to teams, but they cannot be '
-                      'dispatched on their own.',
-                ),
-              ],
-              const SizedBox(height: 20),
-            ],
             if (!isCreate && !_canLogin) ...[
               const DialogCallout(
                 tone: DialogTone.info,

@@ -151,12 +151,10 @@ exports.restoreBackup = backup.restoreBackup;
 exports.getBackupDownloadUrl = backup.getBackupDownloadUrl;
 exports.deleteBackup = backup.deleteBackup;
 
-// Police buddy system: non-login partner officers a dispatcher can pair with a
-// primary responder, and the trigger that frees them when the incident ends
-// (see partner_officer.js).
+// Police buddy system (legacy): partner officers can no longer be created, but
+// existing ones are still freed when their incident ends (partner_officer.js).
 const partnerOfficer = require("./partner_officer");
 
-exports.createPartnerOfficer = partnerOfficer.createPartnerOfficer;
 exports.releasePartnerOnResponseEnd =
   partnerOfficer.releasePartnerOnResponseEnd;
 
@@ -272,24 +270,20 @@ exports.createResponder = onCall(
 
       const isTeamLeader = rawTeamLeader === true;
 
-      // Account type: `canLogin: false` creates a NON-LOGINABLE responder, a
-      // profile with no Firebase Auth user, no password and no credentials
-      // email (the same idea as a partner officer). Optional; only an
-      // explicit false counts, so existing callers keep creating accounts.
+      // Every responder created here is loginable. Non-loginable (profile
+      // only) accounts are no longer created: an explicit `canLogin: false`
+      // is refused so an outdated client cannot create one. Historical
+      // non-loginable profiles already in Firestore are left untouched.
       const rawCanLogin = (request.data || {}).canLogin;
 
-      if (
-        rawCanLogin !== undefined &&
-        rawCanLogin !== null &&
-        typeof rawCanLogin !== "boolean"
-      ) {
+      if (rawCanLogin === false) {
         throw new HttpsError(
             "invalid-argument",
-            "Invalid account type.",
+            "Responders must be able to sign in. Non-loginable accounts " +
+            "can no longer be created.",
         );
       }
 
-      const canLogin = rawCanLogin !== false;
       const hasSuppliedPassword =
         suppliedPassword !== undefined &&
         suppliedPassword !== null &&
@@ -297,7 +291,7 @@ exports.createResponder = onCall(
 
       if (
         typeof fullName !== "string" ||
-        (canLogin && typeof email !== "string") ||
+        typeof email !== "string" ||
         typeof contactNumber !== "string" ||
         typeof role !== "string"
       ) {
@@ -320,8 +314,7 @@ exports.createResponder = onCall(
       // Lower-cased so duplicates are detected reliably. Each checker throws
       // an invalid-argument error that is safe to show on the form.
       const cleanName = checkFullName(fullName);
-      // A non-loginable account has no email: nothing is ever sent to one.
-      const cleanEmail = canLogin ? checkContactEmail(email) : "";
+      const cleanEmail = checkContactEmail(email);
       const cleanContact = checkMobile(contactNumber);
 
       if (!Object.keys(ROLE_LABELS).includes(role)) {
@@ -333,13 +326,6 @@ exports.createResponder = onCall(
 
       // Mirrors Validators.temporaryPassword on the client (8+ characters,
       // no spaces, upper + lower case and a number).
-      if (!canLogin && hasSuppliedPassword) {
-        throw new HttpsError(
-            "invalid-argument",
-            "A non-loginable account has no password.",
-        );
-      }
-
       if (hasSuppliedPassword) {
         checkTemporaryPassword(suppliedPassword);
       }
@@ -372,86 +358,17 @@ exports.createResponder = onCall(
       // Auth no longer enforces this (the Auth email is derived from the
       // responder code), so check the responders collection instead.
 
-      const duplicate = canLogin ? await db
+      const duplicate = await db
           .collection("responders")
           .where("email", "==", cleanEmail)
           .limit(1)
-          .get() : null;
+          .get();
 
-      if (duplicate && !duplicate.empty) {
+      if (!duplicate.empty) {
         throw new HttpsError(
             "already-exists",
             "A responder with this email address already exists.",
         );
-      }
-
-      // ----------------------------------------------------------------------
-      // 4d. NON-LOGINABLE: PROFILE ONLY
-      // ----------------------------------------------------------------------
-      // No responder code (that is the base of the sign-in), no Auth user, no
-      // password and no email. The document id is an auto id, NOT an auth uid,
-      // so the profile can never satisfy isResponder() in firestore.rules.
-      // It can still join teams and vehicles and be sent with its crew.
-
-      if (!canLogin) {
-        // One non-loginable profile per phone number per station, so a
-        // double submit does not leave two of the same person.
-        const sameContact = await db
-            .collection("responders")
-            .where("canLogin", "==", false)
-            .where("assignedAgencyID", "==", agencyId)
-            .where("contactNumber", "==", cleanContact)
-            .limit(1)
-            .get();
-
-        if (!sameContact.empty) {
-          throw new HttpsError(
-              "already-exists",
-              "A non-loginable responder with this contact number already " +
-              "exists in your station.",
-          );
-        }
-
-        const profileRef = db.collection("responders").doc();
-
-        try {
-          await profileRef.set({
-            id: profileRef.id,
-            canLogin: false,
-            responderCode: "",
-            loginEmail: "",
-            fullName: cleanName,
-            email: "",
-            contactNumber: cleanContact,
-            role: role,
-            isTeamLeader: isTeamLeader,
-            department: department,
-            serviceID: agencyId,
-            assignedAgencyID: agencyId,
-            assignedAgencyName: agencyName,
-            isActive: true,
-            isAvailable: true,
-            isOnDuty: true,
-            createdBy: request.auth.uid,
-            createdAt: FieldValue.serverTimestamp(),
-          });
-        } catch (error) {
-          console.error("createResponder (no login) failed:",
-              error && error.message);
-
-          throw new HttpsError(
-              "internal",
-              "Failed to add the responder.",
-          );
-        }
-
-        return {
-          success: true,
-          uid: profileRef.id,
-          canLogin: false,
-          responderCode: "",
-          emailSent: false,
-        };
       }
 
       // ----------------------------------------------------------------------

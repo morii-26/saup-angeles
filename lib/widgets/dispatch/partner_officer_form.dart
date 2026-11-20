@@ -1,11 +1,8 @@
 import 'package:cloud_functions/cloud_functions.dart';
-import '/services/clock/app_clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '/enum/responder_role.dart';
 import '/models/responder_model.dart';
-import '/providers/auth_provider.dart';
 import '/providers/dispatch_provider.dart';
 import '/utils/app_colors.dart';
 import '/utils/input_formatters.dart';
@@ -13,20 +10,17 @@ import '/utils/snackbar_helper.dart';
 import '/utils/validators.dart';
 import '/widgets/common/dialog_kit.dart';
 
-/// Create / edit a partner officer: a NON-LOGIN profile used only to pair
-/// with a primary responder when dispatching (police buddy system).
+/// EDIT-ONLY form for an existing (legacy) partner officer: a NON-LOGIN
+/// profile used only to pair with a primary responder when dispatching.
 ///
-/// No email, password or role is asked for: the server creates no Firebase
-/// Auth account and nothing is emailed. The station is inherited from the
-/// signed-in dispatcher, like for a real responder.
+/// Partner officers can no longer be created: there is no create mode here,
+/// no `createPartnerOfficer` call and no entry in the Create Responder dialog.
+/// This form exists only so historical partner profiles stay editable.
 class PartnerOfficerForm extends ConsumerStatefulWidget {
-  /// Null = create; otherwise edit this partner.
-  final ResponderModel? partner;
+  /// The existing partner being edited.
+  final ResponderModel partner;
 
-  /// Shown at the top of the dialog body (the Primary / Partner switch).
-  final Widget? modeSelector;
-
-  const PartnerOfficerForm({super.key, this.partner, this.modeSelector});
+  const PartnerOfficerForm({super.key, required this.partner});
 
   @override
   ConsumerState<PartnerOfficerForm> createState() => _PartnerOfficerFormState();
@@ -46,21 +40,17 @@ class _PartnerOfficerFormState extends ConsumerState<PartnerOfficerForm> {
   // table is loading".
   bool _isSubmitting = false;
 
-  bool get _isCreate => widget.partner == null;
-
   @override
   void initState() {
     super.initState();
 
     final partner = widget.partner;
 
-    if (partner != null) {
-      _nameController.text = partner.fullName;
-      _rankController.text = partner.rank;
-      _badgeController.text = partner.badgeNumber;
-      _contactController.text = partner.contactNumber;
-      _unitController.text = partner.unit;
-    }
+    _nameController.text = partner.fullName;
+    _rankController.text = partner.rank;
+    _badgeController.text = partner.badgeNumber;
+    _contactController.text = partner.contactNumber;
+    _unitController.text = partner.unit;
   }
 
   @override
@@ -97,61 +87,32 @@ class _PartnerOfficerFormState extends ConsumerState<PartnerOfficerForm> {
     final cleanPhone = PhoneNumber.normalize(_contactController.text)!;
 
     try {
-      if (_isCreate) {
-        // id / createdAt are placeholders: the server assigns both.
-        final partner = ResponderModel(
-          id: '',
-          responderCode: '',
+      await notifier.updateResponder(
+        widget.partner.copyWith(
           fullName: cleanName,
-          email: '',
           contactNumber: cleanPhone,
-          role: ResponderRole.policeOfficer,
-          isActive: true,
-          createdAt: AppClock.realNow(),
-          isPartner: true,
           badgeNumber: cleanBadge,
           rank: cleanRank,
           unit: cleanUnit,
-        );
+        ),
+      );
 
-        await notifier.addPartnerOfficer(partner);
+      if (!mounted) return;
 
-        if (!mounted) return;
-
-        Navigator.pop(context);
-        SnackbarHelper.showSuccess(context, 'Partner officer added.');
-      } else {
-        await notifier.updateResponder(
-          widget.partner!.copyWith(
-            fullName: cleanName,
-            contactNumber: cleanPhone,
-            badgeNumber: cleanBadge,
-            rank: cleanRank,
-            unit: cleanUnit,
-          ),
-        );
-
-        if (!mounted) return;
-
-        Navigator.pop(context);
-        SnackbarHelper.showSuccess(context, 'Partner officer updated.');
-      }
+      Navigator.pop(context);
+      SnackbarHelper.showSuccess(context, 'Partner officer updated.');
     } on FirebaseFunctionsException catch (error) {
       if (!mounted) return;
 
       var message = error.message ?? 'An unexpected error occurred.';
 
       switch (error.code) {
-        case 'already-exists':
-          message = error.message ??
-              'A partner officer with this badge number already exists.';
-          break;
         case 'unauthenticated':
-          message = 'You must be signed in to add a partner officer.';
+          message = 'You must be signed in to edit a partner officer.';
           break;
         case 'permission-denied':
           message = error.message ??
-              'You do not have permission to add partner officers.';
+              'You do not have permission to edit partner officers.';
           break;
         case 'internal':
           message = 'Something went wrong on our side. Please try again.';
@@ -173,10 +134,6 @@ class _PartnerOfficerFormState extends ConsumerState<PartnerOfficerForm> {
 
   @override
   Widget build(BuildContext context) {
-    final agencyName = ref.watch(
-      currentDispatcherProvider.select((d) => d?.assignedAgencyName ?? ''),
-    );
-
     final fields = <Widget>[
       TextFormField(
         controller: _nameController,
@@ -250,7 +207,7 @@ class _PartnerOfficerFormState extends ConsumerState<PartnerOfficerForm> {
     ];
 
     return AppDialogShell(
-      title: _isCreate ? 'Add Partner Officer' : 'Edit Partner Officer',
+      title: 'Edit Partner Officer',
       subtitle: 'A partner officer has no login. They can only be paired with '
           'a responder when you assign one to a report.',
       icon: Icons.people_outline,
@@ -263,8 +220,8 @@ class _PartnerOfficerFormState extends ConsumerState<PartnerOfficerForm> {
           onPressed: _isSubmitting ? null : () => Navigator.pop(context),
         ),
         DialogButton(
-          label: _isCreate ? 'Add Partner Officer' : 'Save Changes',
-          busyLabel: _isCreate ? 'Adding…' : 'Saving…',
+          label: 'Save Changes',
+          busyLabel: 'Saving…',
           icon: Icons.check,
           busy: _isSubmitting,
           onPressed: _submit,
@@ -280,25 +237,6 @@ class _PartnerOfficerFormState extends ConsumerState<PartnerOfficerForm> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (widget.modeSelector != null) ...[
-              widget.modeSelector!,
-              const SizedBox(height: 20),
-            ],
-            // The agency is not editable: the server copies it from the
-            // signed-in dispatcher.
-            if (_isCreate) ...[
-              DialogCallout(
-                tone: agencyName.isEmpty ? DialogTone.warning : DialogTone.info,
-                icon: Icons.local_police_outlined,
-                title: 'Station',
-                message: agencyName.isEmpty
-                    ? 'No station is assigned to your account yet. Please ask '
-                        'a Super Admin to assign one.'
-                    : '$agencyName. The partner officer is added to your '
-                        'station automatically.',
-              ),
-              const SizedBox(height: 22),
-            ],
             for (var i = 0; i < fields.length; i++) ...[
               fields[i],
               if (i != fields.length - 1) const SizedBox(height: 18),
