@@ -118,8 +118,11 @@ exports.onUserVerified = verifiedSnapshot.onUserVerified;
 exports.onUserProfileEdited = verifiedSnapshot.onUserProfileEdited;
 
 // Daily automatic backup for the Super Admin (system) and every station
-// (dispatcher). Runs hourly and backs up when today's backup is due.
+// (dispatcher). Runs every few minutes and backs up when today's backup is
+// due at the time (and only if the scope has it turned on) they chose with
+// setBackupSchedule.
 exports.dailyBackup = require("./daily_backup").dailyBackup;
+exports.setBackupSchedule = require("./daily_backup").setBackupSchedule;
 exports.stampReporterSnapshotOnCreate =
   verifiedSnapshot.stampReporterSnapshotOnCreate;
 

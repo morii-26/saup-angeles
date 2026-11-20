@@ -622,11 +622,13 @@ service cloud.firestore {
     // ('system' or 'station-<serviceID>'). Same visibility as `backups`: a
     // Super Admin reads all of them, a dispatcher only their own station's.
     // Written ONLY by Cloud Functions.
+    // The document id decides whose it is (station-<serviceID>, or system),
+    // so a station that has not had its first backup or schedule change yet
+    // (no document) can still load its settings instead of being refused.
     match /backup_status/{id} {
       allow read: if isSuperAdmin()
         || (isDispatcher() && dispatcherServiceID() != ''
-            && resource.data.get('scope', '') == 'dispatcher'
-            && resource.data.get('serviceID', '') == dispatcherServiceID());
+            && id == 'station-' + dispatcherServiceID());
       allow write: if false;
     }
 

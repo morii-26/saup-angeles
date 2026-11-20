@@ -1,4 +1,12 @@
-enum BackupBusy { none, creating, previewing, restoring, deleting, downloading }
+enum BackupBusy {
+  none,
+  creating,
+  previewing,
+  restoring,
+  deleting,
+  downloading,
+  savingSchedule,
+}
 
 class BackupState {
   final BackupBusy busy;

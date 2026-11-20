@@ -130,13 +130,13 @@ test("archive: files are copied into the pool, once, with reasons for the rest",
 
 test("archive: a second backup reuses the pool, copying nothing",
     async () => {
-  const {bucket, refs} = scenario();
-  const first = await archive(bucket, refs);
-  const second = await archive(bucket, refs);
+      const {bucket, refs} = scenario();
+      const first = await archive(bucket, refs);
+      const second = await archive(bucket, refs);
 
-  assert.equal(second.summary.copied, 0);
-  assert.deepEqual(second.keys.sort(), first.keys.sort());
-});
+      assert.equal(second.summary.copied, 0);
+      assert.deepEqual(second.keys.sort(), first.keys.sort());
+    });
 
 test("archive: a replaced file becomes a new blob; the old one is kept",
     async () => {

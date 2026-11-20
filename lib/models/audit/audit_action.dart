@@ -250,6 +250,14 @@ enum AuditAction {
     'Backup downloaded',
   ),
   backupDeleted('backup.deleted', AuditCategory.backup, 'Backup deleted'),
+  // Automatic daily backup turned on / off or moved to another time.
+  // metadata: enabled, hour, minute, previousEnabled, previousHour,
+  // previousMinute, scope, serviceID.
+  backupScheduleChanged(
+    'backup.schedule_changed',
+    AuditCategory.backup,
+    'Backup schedule changed',
+  ),
 
   // The shared app date and time (system/appClock), changed by a Dispatcher
   // or a Super Admin. metadata: mode, customTime, keepRunning, previousMode.

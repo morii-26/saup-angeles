@@ -65,6 +65,10 @@ const AuditAction = Object.freeze({
   BACKUP_RESTORED: "backup.restored",
   BACKUP_DOWNLOADED: "backup.downloaded",
   BACKUP_DELETED: "backup.deleted",
+  // Automatic daily backup turned on / off or moved to another time.
+  // metadata: enabled, hour, minute, previousEnabled, previousHour,
+  // previousMinute, scope, serviceID.
+  BACKUP_SCHEDULE_CHANGED: "backup.schedule_changed",
 
   // Shared app clock (written by the web app)
   SYSTEM_CLOCK_CHANGED: "system.clock_changed",

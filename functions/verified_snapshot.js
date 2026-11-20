@@ -42,6 +42,13 @@
  *      later replaces or deletes their picture cannot change what an earlier
  *      report or verification shows.
  *
+ *   6. A report's picture is captured AT CREATION, per report
+ *      (`report_{id}` / `creation_{id}`), from the live account, so it is the
+ *      last picture on file before the incident, not an older snapshot's. If
+ *      the profile was saved after the report was created (user.updatedAt >
+ *      the report's create time) the live picture is not used: the newest
+ *      snapshot taken before the report is, or no picture.
+ *
  * Writes use the Admin SDK and bypass security rules; clients cannot write
  * `reporterSnapshot` (serverOwnedReportFields) or `verifiedSnapshots`.
  */
@@ -461,6 +468,106 @@ async function handleUserUpdated(event) {
 }
 
 /**
+ * Whether the reporter's live profile was saved AFTER the report was created.
+ * The reporter app bumps `updatedAt` on every profile save, so when it is
+ * later than the report the live picture may be one the reporter chose
+ * after filing, and must not be frozen onto the report.
+ *
+ * @param {Object} user The `users` document's fields.
+ * @param {?number} createdMs When the report was created (epoch ms).
+ * @return {boolean} True when the profile post-dates the report.
+ */
+function profileChangedAfter(user, createdMs) {
+  const updated = millisOf((user || {}).updatedAt);
+  return updated !== null && createdMs !== null && updated > createdMs;
+}
+
+/**
+ * Picks the picture fields a report keeps, given a fresh copy of the live
+ * picture taken at creation and the picture of the snapshot the rest of the
+ * report copy comes from.
+ *
+ *   - a fresh archived copy always wins: it is the picture on the account at
+ *     filing, even when an older snapshot has a different (or the same-URL,
+ *     since overwritten) one;
+ *   - when the fresh copy failed but the stored picture value is the one the
+ *     snapshot already archived, that archived copy is reused;
+ *   - otherwise the report records "captured, no picture" rather than keep an
+ *     older picture that is no longer the account's.
+ *
+ * @param {Object} fresh Result of capturePhoto() at report creation.
+ * @param {Object=} snapshotData The snapshot document's fields, if any.
+ * @return {Object} photoCaptured, photoPath, photoSource.
+ */
+function choosePhoto(fresh, snapshotData) {
+  if (fresh.photoPath) return fresh;
+
+  const archived = (snapshotData || {}).photoPath;
+  const archivedSource = (snapshotData || {}).photoSource || "";
+
+  if (archived && fresh.photoSource && archivedSource === fresh.photoSource) {
+    return {
+      photoCaptured: true,
+      photoPath: archived,
+      photoSource: archivedSource,
+    };
+  }
+
+  return fresh;
+}
+
+/**
+ * The newest snapshot taken at or before [createdMs]: the last picture the
+ * reporter had on file before the incident, for when the live profile has
+ * been saved again since.
+ *
+ * @param {string} uid The reporter.
+ * @param {number} createdMs When the report was created (epoch ms).
+ * @return {Promise<?Object>} That snapshot's fields, or null.
+ */
+async function snapshotBefore(uid, createdMs) {
+  const found = await getFirestore().collection("users").doc(uid)
+      .collection(SNAPSHOTS)
+      .where("capturedAt", "<=", Timestamp.fromMillis(createdMs))
+      .orderBy("capturedAt", "desc")
+      .limit(1)
+      .get();
+
+  return found.empty ? null : found.docs[0].data();
+}
+
+/**
+ * The picture fields to freeze onto a new report: the last picture on the
+ * account up to the moment the report was created, never a later one.
+ *
+ * @param {Object} args
+ * @param {string} args.uid The reporter.
+ * @param {string} args.reportId The report being created.
+ * @param {Object} args.user The live `users` document's fields.
+ * @param {?number} args.createdMs When the report was created (epoch ms).
+ * @param {Object=} args.snapshotData Snapshot the report copy is built from.
+ * @return {Promise<Object>} photoCaptured, photoPath, photoSource.
+ */
+async function photoForReport({uid, reportId, user, createdMs, snapshotData}) {
+  if (profileChangedAfter(user, createdMs)) {
+    // The live picture may post-date the report: use what was archived
+    // before it, or record no picture, but never the newer one.
+    const earlier = await snapshotBefore(uid, createdMs);
+    logger.info("profile saved after report; using pre-report picture",
+        {uid, reportId, found: Boolean(earlier)});
+
+    return {
+      photoCaptured: true,
+      photoPath: (earlier && earlier.photoPath) || null,
+      photoSource: (earlier && earlier.photoSource) || "",
+    };
+  }
+
+  const fresh = await capturePhoto(uid, `report_${reportId}`, identityOf(user));
+  return choosePhoto(fresh, snapshotData);
+}
+
+/**
  * New-report trigger: a report filed by an already-verified user gets that
  * user's latest snapshot straight away.
  *
@@ -475,14 +582,22 @@ async function handleReportCreated(event) {
   const userDoc = await getFirestore().collection("users").doc(uid).get();
   if (!userDoc.exists) return;
 
+  // The server's own creation time: the line the picture must not cross.
+  const createdMs = event.data.createTime ?
+    event.data.createTime.toMillis() : millisOf(report.createdAt);
+
   const user = userDoc.data();
   let snapshot = await latestSnapshot(uid, user);
 
   if (!snapshot) {
     // Not verified yet. Lock the profile as it is NOW, at creation, so a
     // later edit (or the later verification) cannot change this report.
-    const photo = await capturePhoto(
-        uid, `creation_${event.params.reportId}`, identityOf(user));
+    const photo = await photoForReport({
+      uid,
+      reportId: event.params.reportId,
+      user,
+      createdMs,
+    });
     const copy = creationCopyOf(event.params.reportId, user, photo);
     if (copy) await stampReportOnce(event.data.ref, copy);
     return;
@@ -512,8 +627,22 @@ async function handleReportCreated(event) {
     snapshot = {id, data: (await ref.get()).data()};
   }
 
-  await stampReportOnce(
-      event.data.ref, reportCopyOf(snapshot.id, snapshot.data));
+  // Identity comes from the snapshot; the picture is re-captured for THIS
+  // report. Reusing the snapshot's archived picture is not enough: when the
+  // reporter replaces the file at the same URL, the stored value looks
+  // unchanged, so the snapshot's older copy would be stamped.
+  const photo = await photoForReport({
+    uid,
+    reportId: event.params.reportId,
+    user,
+    createdMs,
+    snapshotData: snapshot.data,
+  });
+
+  await stampReportOnce(event.data.ref, {
+    ...reportCopyOf(snapshot.id, snapshot.data),
+    ...photoFieldsOf(photo),
+  });
 }
 
 /**
@@ -590,3 +719,5 @@ exports.handleUserUpdated = handleUserUpdated;
 exports.handleUserProfileEdited = handleUserProfileEdited;
 exports.snapshotIsStale = snapshotIsStale;
 exports.handleReportCreated = handleReportCreated;
+exports.profileChangedAfter = profileChangedAfter;
+exports.choosePhoto = choosePhoto;

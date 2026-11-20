@@ -1,8 +1,9 @@
 /**
  * Daily automatic backup (Super Admin and Dispatcher dashboards).
  *
- * Wakes up every hour and, for each backup scope, takes the day's backup in
- * the first check after 12:00 AM (midnight, Philippine time), if the day's
+ * Wakes up every few minutes and, for each backup scope, takes the day's
+ * backup in the first check at or after the time that scope chose (default
+ * 12:00 AM, Philippine time), if automatic backups are on and the day's
  * backup has not been taken yet (rules in daily_backup_logic.js):
  *
  *   Super Admin : ONE system backup, reports + audit logs.
@@ -20,7 +21,10 @@
  *
  * Status for the dashboards: `backup_status/{system | station-<id>}` holds
  * the last attempt, the last success, the last error and whether a run is in
- * progress. Clients may read it (firestore.rules) and never write it.
+ * progress, and the scope's schedule (`autoEnabled`, `scheduledHour`,
+ * `scheduledMinute`). Clients may read it (firestore.rules) and never write
+ * it: the schedule is changed through the setBackupSchedule callable below,
+ * which decides the scope from who is calling.
  *
  * After a successful run the scope keeps its newest KEEP_DAILY automatic
  * backups; older automatic ones are deleted (file and metadata) and audited.
@@ -29,6 +33,7 @@
 "use strict";
 
 const logger = require("firebase-functions/logger");
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {onSchedule} = require("firebase-functions/v2/scheduler");
 const {
   getFirestore,
@@ -41,9 +46,10 @@ const {appNowMs} = require("./app_clock");
 const {AuditAction, AuditCategory} = require("./audit");
 const {_internals: backup} = require("./backup");
 const {
-  BACKUP_HOUR,
+  CHECK_EVERY_MINUTES,
   KEEP_DAILY,
   decideRun,
+  parseScheduleChange,
   pickExpired,
   millisOf,
 } = require("./daily_backup_logic");
@@ -223,7 +229,6 @@ async function runTarget({db, target, realMs, appMs}) {
         scope: scope.scope,
         serviceID: scope.serviceID,
         parts,
-        scheduledHour: BACKUP_HOUR,
         keepDaily: KEEP_DAILY,
         runningSince: Timestamp.fromMillis(realMs),
       }, {merge: true});
@@ -288,7 +293,7 @@ async function runTarget({db, target, realMs, appMs}) {
 }
 
 /**
- * One hourly pass over every scope.
+ * One pass over every scope (every CHECK_EVERY_MINUTES minutes).
  *
  * @param {Object} db The Firestore instance.
  * @param {number} realMs The real time now.
@@ -312,10 +317,82 @@ async function runDailyBackups(db, realMs) {
   return tally;
 }
 
+/**
+ * Turns the automatic daily backup on or off and / or moves it to another
+ * time of day (Philippine time, by the dashboard clock). The scope is the
+ * caller's own: a Super Admin changes the system backup, a dispatcher their
+ * station's. Nobody can change another station's schedule.
+ *
+ * data: {enabled?: boolean, hour?: 0-23, minute?: 0-59}; hour and minute
+ * are sent together. Returns the schedule now in force.
+ */
+exports.setBackupSchedule = onCall({timeoutSeconds: 30}, async (request) => {
+  const db = getFirestore();
+  const caller = await backup._internals.resolveCaller(db, request);
+
+  const scope = caller.kind === "dispatcher" ?
+    {scope: "dispatcher", serviceID: caller.serviceID} :
+    {scope: "superAdmin", serviceID: ""};
+  const key = backup.scopeKey(scope);
+  const ref = db.collection(STATUS).doc(key);
+
+  const outcome = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const result = parseScheduleChange(
+        request.data,
+        snap.exists ? snap.data() : null,
+    );
+
+    if (!result.ok) throw new HttpsError("invalid-argument", result.message);
+
+    if (result.changed) {
+      // `scope` and `serviceID` are what firestore.rules check before they
+      // let a dispatcher read this document.
+      tx.set(ref, {
+        scope: scope.scope,
+        serviceID: scope.serviceID,
+        autoEnabled: result.value.enabled,
+        scheduledHour: result.value.hour,
+        scheduledMinute: result.value.minute,
+        scheduleUpdatedAt: FieldValue.serverTimestamp(),
+        scheduleUpdatedBy: caller.uid,
+      }, {merge: true});
+    }
+
+    return result;
+  });
+
+  if (outcome.changed) {
+    await backup._internals.auditBackup(
+        db,
+        request,
+        caller,
+        AuditAction.BACKUP_SCHEDULE_CHANGED,
+        key,
+        {
+          enabled: outcome.value.enabled,
+          hour: outcome.value.hour,
+          minute: outcome.value.minute,
+          previousEnabled: outcome.previous.enabled,
+          previousHour: outcome.previous.hour,
+          previousMinute: outcome.previous.minute,
+          scope: scope.scope,
+          serviceID: scope.serviceID,
+        },
+    );
+  }
+
+  return {
+    enabled: outcome.value.enabled,
+    hour: outcome.value.hour,
+    minute: outcome.value.minute,
+  };
+});
+
 exports.dailyBackup = onSchedule(
     {
       region: "asia-southeast1",
-      schedule: "0 * * * *",
+      schedule: `*/${CHECK_EVERY_MINUTES} * * * *`,
       timeZone: "Asia/Manila",
       timeoutSeconds: 540,
       memory: "1GiB",

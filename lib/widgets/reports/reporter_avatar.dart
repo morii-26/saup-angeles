@@ -10,11 +10,16 @@ import '/widgets/common/user_avatar.dart';
 /// with no picture, or a picture that cannot be loaded. Used by the report
 /// dialog of both dashboards and by the verification dialog.
 ///
-/// With a [snapshot] that froze the picture, the FROZEN copy is shown and the
-/// live account is not consulted at all, so changing or deleting the picture
-/// later cannot alter it, while the incident is open or after it is resolved.
-/// Without one (a guest, or a copy taken before pictures were frozen) it reads
-/// the live `profileURL` on `users/{userID}`, as before.
+/// With a [snapshot] whose picture capture ran (`photoCaptured`), the saved
+/// picture is shown and the live account is NEVER consulted (not even to fill
+/// a gap), so changing or deleting the picture later cannot alter it, while
+/// the incident is open or after it is resolved. Such a snapshot with no saved
+/// picture shows the initials.
+///
+/// Only legacy reports read the live `profileURL` on `users/{userID}`: no
+/// snapshot at all (or its copy is still being written), or a snapshot taken
+/// before pictures were frozen (`photoCaptured` false). The live picture is
+/// the best available for those, and it can differ from the one at filing.
 class ReporterAvatar extends ConsumerWidget {
   const ReporterAvatar({
     super.key,
@@ -40,14 +45,14 @@ class ReporterAvatar extends ConsumerWidget {
 
     final frozen = snapshot;
 
-    if (frozen != null && frozen.hasFrozenPhoto) {
+    if (frozen != null && frozen.photoCaptured) {
       final path = frozen.photoPath;
       final url =
           path.isEmpty ? null : ref.watch(reporterPhotoUrlProvider(path)).value;
 
       return Tooltip(
-        message: 'Reporter profile picture, as saved when the profile was '
-            'locked',
+        message: 'Reporter profile picture, as saved in the locked profile '
+            'copy',
         child: UserAvatar(photoUrl: url, radius: radius, initials: initials),
       );
     }

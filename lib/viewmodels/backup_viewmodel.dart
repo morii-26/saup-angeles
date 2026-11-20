@@ -47,6 +47,31 @@ class BackupViewModel extends Notifier<BackupState> {
     }
   }
 
+  /// Turns the automatic daily backup on or off.
+  Future<String?> setAutoBackupEnabled(bool enabled) =>
+      _saveSchedule(enabled: enabled);
+
+  /// Moves the automatic daily backup to [hour]:[minute] (Philippine time).
+  Future<String?> setAutoBackupTime(int hour, int minute) =>
+      _saveSchedule(hour: hour, minute: minute);
+
+  Future<String?> _saveSchedule({bool? enabled, int? hour, int? minute}) async {
+    if (state.isBusy) {
+      return 'Please wait for the current backup action to finish.';
+    }
+
+    state = state.copyWith(busy: BackupBusy.savingSchedule);
+
+    try {
+      await _repo.setSchedule(enabled: enabled, hour: hour, minute: minute);
+      return null;
+    } catch (e) {
+      return _message(e, 'The schedule could not be saved. Please try again.');
+    } finally {
+      _idle();
+    }
+  }
+
   /// [dryRun] true = preview only, nothing is changed.
   Future<RestoreOutcome> restore(
     BackupRecord backup, {

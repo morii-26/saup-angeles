@@ -1,15 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/models/backup/backup_audience.dart';
 import '/models/backup/backup_status.dart';
 import '/providers/backup_provider.dart';
+import '/providers/clock_provider.dart';
 import '/services/clock/app_clock.dart';
 import '/utils/admin/date_format.dart';
 import '/utils/app_colors.dart';
 import '/utils/backup_format.dart';
 import '/utils/glass_dashboard_theme.dart';
 import '/utils/relative_time.dart';
+import '/widgets/backup/auto_backup_schedule_controls.dart';
 import '/widgets/common/dialog_kit.dart';
 
 /// "Daily automatic backup": when the last one ran, whether it worked, and
@@ -17,8 +21,10 @@ import '/widgets/common/dialog_kit.dart';
 /// the audience decides whose status it is (the whole system for a Super
 /// Admin, one station for a dispatcher).
 ///
-/// The backup itself is functions/daily_backup.js; this card only reads
-/// `backup_status` and never starts a backup.
+/// The backup itself is functions/daily_backup.js; this card reads
+/// `backup_status` and never starts a backup. Its on / off switch and daily
+/// time picker ([AutoBackupScheduleControls]) change the schedule through
+/// the setBackupSchedule function.
 class AutoBackupStatusCard extends ConsumerWidget {
   const AutoBackupStatusCard({super.key, required this.audience});
 
@@ -62,14 +68,42 @@ class AutoBackupStatusCard extends ConsumerWidget {
   }
 }
 
-class _Body extends StatelessWidget {
+class _Body extends ConsumerStatefulWidget {
   const _Body({required this.status, required this.audience});
 
   final BackupStatus status;
   final BackupAudience audience;
 
   @override
+  ConsumerState<_Body> createState() => _BodyState();
+}
+
+class _BodyState extends ConsumerState<_Body> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+
+    // "Today at ..." / "Due now" follow the dashboard clock as it moves.
+    _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // Rebuild at once when somebody changes the dashboard clock.
+    ref.watch(clockRevisionProvider);
+
+    final status = widget.status;
+    final audience = widget.audience;
     final real = AppClock.realNow();
     final custom = AppClock.instance.settings.isCustom;
     final health = status.health(real, customClock: custom);
@@ -91,6 +125,12 @@ class _Body extends StatelessWidget {
           AppColors.activeBg,
           Icons.sync,
           'Backing up now',
+        ),
+      BackupHealth.disabled => (
+          AppColors.text2,
+          AppColors.activeBg,
+          Icons.pause_circle_outline,
+          'Off',
         ),
       BackupHealth.failed => (
           AppColors.urgent,
@@ -116,13 +156,20 @@ class _Body extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'A backup of $what is saved on its own every day at '
-          '${status.hourLabel} (Philippine time, by the dashboard clock). '
-          'The newest ${status.keepDaily} are kept; backups you make '
-          'yourself are never removed.',
+          status.autoEnabled
+              ? 'A backup of $what is saved on its own every day at '
+                  '${status.timeLabel} (Philippine time, by the dashboard '
+                  'clock), within ${BackupStatus.checkEveryMinutes} minutes '
+                  'of that time. The newest ${status.keepDaily} are kept; '
+                  'backups you make yourself are never removed.'
+              : 'Automatic backups are off, so nothing is saved on its own. '
+                  'Backups you make yourself with "Back Up Now" below still '
+                  'work, and the ones already saved are kept.',
           style: const TextStyle(fontSize: 13, height: 1.45, color: AppColors.text2),
         ),
         const SizedBox(height: 14),
+        AutoBackupScheduleControls(status: status),
+        const SizedBox(height: 16),
         Wrap(
           spacing: 12,
           runSpacing: 12,
@@ -153,7 +200,14 @@ class _Body extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(status.nextRunLabel(AppClock.now()), style: _value),
-                  const Text('Philippine time', style: _hint),
+                  if (status.autoEnabled)
+                    Text(
+                      [
+                        status.nextRunDate(AppClock.now()),
+                        'Philippine time',
+                      ].whereType<String>().join(' - '),
+                      style: _hint,
+                    ),
                 ],
               ),
             ),

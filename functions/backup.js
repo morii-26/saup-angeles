@@ -1217,6 +1217,8 @@ exports.deleteBackup = onCall(CALLABLE_OPTIONS, async (request) => {
 
 // Exported for tests.
 exports._internals = {
+  resolveCaller,
+  auditBackup,
   encode,
   decode,
   canonical,

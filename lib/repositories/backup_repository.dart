@@ -11,6 +11,12 @@ abstract class BackupRepository {
   /// Emits [BackupStatus.none] until the first automatic run has happened.
   Stream<BackupStatus> watchStatus(BackupAudience audience);
 
+  /// Turns the signed-in person's automatic daily backup on or off and / or
+  /// moves it to [hour]:[minute] (Philippine time, 0-23 and 0-59, sent
+  /// together). The server decides the scope from who is calling: a Super
+  /// Admin changes the system backup, a dispatcher their station's.
+  Future<void> setSchedule({bool? enabled, int? hour, int? minute});
+
   Future<void> createBackup(Set<BackupPart> parts);
 
   /// With [dryRun] nothing is changed: the result only says what would be.

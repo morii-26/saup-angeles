@@ -9,6 +9,9 @@ enum BackupHealth {
   /// A run is in progress right now.
   running,
 
+  /// Automatic backups are turned off for this scope.
+  disabled,
+
   /// The last run succeeded and is recent enough.
   ok,
 
@@ -34,7 +37,9 @@ class BackupStatus {
     this.lastBackupId,
     this.lastError = '',
     this.runningSince,
+    this.autoEnabled = defaultEnabled,
     this.scheduledHour = defaultHour,
+    this.scheduledMinute = defaultMinute,
     this.keepDaily = defaultKeep,
     this.lastSizeBytes = 0,
   });
@@ -42,7 +47,15 @@ class BackupStatus {
   /// Mirrors BACKUP_HOUR / KEEP_DAILY in functions/daily_backup_logic.js,
   /// used until the first run writes the real values. 0 = 12:00 AM.
   static const defaultHour = 0;
+  static const defaultMinute = 0;
   static const defaultKeep = 14;
+
+  /// Automatic backups are on until someone turns them off.
+  static const defaultEnabled = true;
+
+  /// How often the server looks (CHECK_EVERY_MINUTES in
+  /// functions/daily_backup_logic.js): the chosen time is met within this.
+  static const checkEveryMinutes = 5;
 
   /// A run that never reported back is not "running" after this long.
   static const runningStale = Duration(minutes: 30);
@@ -61,9 +74,14 @@ class BackupStatus {
   final String lastError;
   final DateTime? runningSince;
 
-  /// The hour (Philippine time, app clock) from which the day's backup is
-  /// due; 0 is 12:00 AM.
+  /// Whether the daily automatic backup is on. Changed with the
+  /// setBackupSchedule function, never written by the app directly.
+  final bool autoEnabled;
+
+  /// The time of day (Philippine time, app clock) from which the day's
+  /// backup is due; hour 0, minute 0 is 12:00 AM.
   final int scheduledHour;
+  final int scheduledMinute;
 
   /// How many automatic backups are kept before the oldest is removed.
   final int keepDaily;
@@ -76,6 +94,9 @@ class BackupStatus {
   /// other numbers, 0 is a valid value here.
   static int _hour(Object? v) =>
       v is num && v >= 0 && v <= 23 ? v.toInt() : defaultHour;
+
+  static int _minute(Object? v) =>
+      v is num && v >= 0 && v <= 59 ? v.toInt() : defaultMinute;
 
   factory BackupStatus.fromMap(Map<String, dynamic>? map) {
     if (map == null) return none;
@@ -100,7 +121,11 @@ class BackupStatus {
       lastBackupId: text('lastBackupId').isEmpty ? null : text('lastBackupId'),
       lastError: text('lastError'),
       runningSince: parseEpochDateTime(map['runningSince']),
+      autoEnabled: map['autoEnabled'] is bool
+          ? map['autoEnabled'] as bool
+          : defaultEnabled,
       scheduledHour: _hour(map['scheduledHour']),
+      scheduledMinute: _minute(map['scheduledMinute']),
       keepDaily: number('keepDaily', defaultKeep),
       lastSizeBytes: number('lastSizeBytes', 0),
     );
@@ -117,6 +142,7 @@ class BackupStatus {
   /// "overdue" is not judged.
   BackupHealth health(DateTime realNow, {bool customClock = false}) {
     if (isRunning(realNow)) return BackupHealth.running;
+    if (!autoEnabled) return BackupHealth.disabled;
     if (lastResult == 'failed') return BackupHealth.failed;
 
     final success = lastSuccessAt;
@@ -129,27 +155,78 @@ class BackupStatus {
     return BackupHealth.ok;
   }
 
-  /// "12:00 AM", from [scheduledHour].
-  String get hourLabel {
-    final h = scheduledHour % 24;
+  /// "2:30 PM" for 14:30.
+  static String formatTime(int hour, int minute) {
+    final h = hour % 24;
     final hour12 = h % 12 == 0 ? 12 : h % 12;
 
-    return '$hour12:00 ${h < 12 ? 'AM' : 'PM'}';
+    return '$hour12:${minute.toString().padLeft(2, '0')} '
+        '${h < 12 ? 'AM' : 'PM'}';
   }
 
+  /// "12:00 AM", from [scheduledHour] and [scheduledMinute].
+  String get timeLabel => formatTime(scheduledHour, scheduledMinute);
+
+  static String _dateKey(DateTime ph) => '${ph.year.toString().padLeft(4, '0')}-'
+      '${ph.month.toString().padLeft(2, '0')}-'
+      '${ph.day.toString().padLeft(2, '0')}';
+
   /// When the next automatic backup runs, by the app clock (the schedule
-  /// follows it, in Philippine time like every other scheduled job). The
-  /// server looks hourly, so "due" means "within the hour".
-  String nextRunLabel(DateTime appNow) {
+  /// follows it, in Philippine time like every other scheduled job); null
+  /// while automatic backups are off. Mirrors decideRun() on the server:
+  /// the day's backup is due once the chosen time has passed and the app
+  /// date has no successful backup yet.
+  ///
+  /// `at` holds the Philippine wall-clock fields in a UTC [DateTime].
+  ({bool dueNow, bool today, DateTime at})? _next(DateTime appNow) {
+    if (!autoEnabled) return null;
+
     final ph = appNow.toUtc().add(const Duration(hours: 8));
-    final today = '${ph.year.toString().padLeft(4, '0')}-'
-        '${ph.month.toString().padLeft(2, '0')}-'
-        '${ph.day.toString().padLeft(2, '0')}';
+    final doneToday = lastSuccessDate == _dateKey(ph);
+    final passed =
+        ph.hour * 60 + ph.minute >= scheduledHour * 60 + scheduledMinute;
+    final today = !doneToday && !passed;
 
-    if (lastSuccessDate == today) return 'Tomorrow at $hourLabel';
-    if (ph.hour < scheduledHour) return 'Today at $hourLabel';
+    return (
+      dueNow: !doneToday && passed,
+      today: today,
+      at: DateTime.utc(
+        ph.year,
+        ph.month,
+        ph.day + (today ? 0 : 1),
+        scheduledHour,
+        scheduledMinute,
+      ),
+    );
+  }
 
-    return 'Due now: it runs within the hour';
+  /// "Today at 2:30 PM", "Tomorrow at 2:30 PM", or why there is no time.
+  String nextRunLabel(DateTime appNow) {
+    final next = _next(appNow);
+
+    if (next == null) return 'Off: no automatic backup';
+    if (next.dueNow) {
+      return 'Due now: it runs within $checkEveryMinutes minutes';
+    }
+
+    return '${next.today ? 'Today' : 'Tomorrow'} at $timeLabel';
+  }
+
+  /// "Sat, Nov 21" for the date of the next run; null when it is off or due
+  /// right now.
+  String? nextRunDate(DateTime appNow) {
+    final next = _next(appNow);
+
+    if (next == null || next.dueNow) return null;
+
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final at = next.at;
+
+    return '${days[at.weekday - 1]}, ${months[at.month - 1]} ${at.day}';
   }
 }
 

@@ -70,6 +70,14 @@ class FirestoreBackupRepository implements BackupRepository {
   }
 
   @override
+  Future<void> setSchedule({bool? enabled, int? hour, int? minute}) async {
+    await _callable('setBackupSchedule').call({
+      if (enabled != null) 'enabled': enabled,
+      if (hour != null && minute != null) ...{'hour': hour, 'minute': minute},
+    });
+  }
+
+  @override
   Future<void> createBackup(Set<BackupPart> parts) async {
     // FirebaseFunctionsException is deliberately not wrapped: the ViewModel
     // turns its server message into text for the person.
