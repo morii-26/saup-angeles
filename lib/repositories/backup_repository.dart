@@ -21,7 +21,13 @@ abstract class BackupRepository {
     required bool dryRun,
   });
 
-  Future<BackupDownloadLink> downloadLink(String backupId);
+  /// With [bundle] the download is ONE .zip holding the documents AND the
+  /// photos / videos (when the backup has any); otherwise just the documents
+  /// file.
+  Future<BackupDownloadLink> downloadLink(
+    String backupId, {
+    bool bundle = false,
+  });
 
   Future<void> deleteBackup(String backupId);
 }

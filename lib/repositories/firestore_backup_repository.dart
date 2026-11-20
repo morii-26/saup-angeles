@@ -96,14 +96,20 @@ class FirestoreBackupRepository implements BackupRepository {
   }
 
   @override
-  Future<BackupDownloadLink> downloadLink(String backupId) async {
-    final result =
-        await _callable('getBackupDownloadUrl').call({'backupId': backupId});
+  Future<BackupDownloadLink> downloadLink(
+    String backupId, {
+    bool bundle = false,
+  }) async {
+    final result = await _callable('getBackupDownloadUrl').call({
+      'backupId': backupId,
+      if (bundle) 'format': 'zip',
+    });
     final data = Map<String, dynamic>.from(result.data as Map);
 
     return BackupDownloadLink(
       url: data['url'] as String,
-      filename: data['filename'] as String? ?? 'backup.ndjson',
+      filename: data['filename'] as String? ??
+          (bundle ? 'backup.zip' : 'backup.ndjson'),
     );
   }
 

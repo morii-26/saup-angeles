@@ -128,15 +128,17 @@ class _BackupRestoreViewState extends ConsumerState<BackupRestoreView> {
                 ? 'A backup is a saved copy of the reports (and, if you '
                     'choose, the audit logs) of every station. One is also '
                     'saved automatically every day. Restoring '
-                    'brings deleted records back. Photos, videos and audio '
-                    'attached to reports are not copied, only the links to '
-                    'them.'
+                    'brings deleted records back, together with the photos, '
+                    'videos and audio attached to them. Those files are '
+                    'saved inside the backup, so they come back even if '
+                    'the original link stops working.'
                 : 'A backup is a saved copy of your station\'s reports and '
                     'the responses your station made to them. One is also '
                     'saved automatically every day. Restoring '
-                    'brings deleted records back. Photos, videos and audio '
-                    'attached to reports are not copied, only the links to '
-                    'them.',
+                    'brings deleted records back, together with the photos, '
+                    'videos and audio attached to them. Those files are '
+                    'saved inside the backup, so they come back even if '
+                    'the original link stops working.',
           ),
           const SizedBox(height: 16),
           AutoBackupStatusCard(audience: audience),
@@ -284,7 +286,7 @@ class _BackupTable extends StatelessWidget {
               DataCell(Text(formatDateTime(b.createdAt))),
               DataCell(_TypeChip(b)),
               DataCell(Text(describeContents(b))),
-              DataCell(Text(formatBytes(b.sizeBytes))),
+              DataCell(Text(formatBytes(b.totalBytes))),
               DataCell(Text(b.createdByName.isEmpty ? '-' : b.createdByName)),
               if (showSource)
                 DataCell(

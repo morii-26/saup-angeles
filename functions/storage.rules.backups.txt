@@ -1,0 +1,20 @@
+// Storage rules for the backup area. Merge by hand (the repo has no
+// storage.rules file).
+//
+// Everything under backups/ is written and read by Cloud Functions only
+// (the Admin SDK ignores rules): the documents files, the shared media
+// copies (backups/{scope}/media/{key}), the key lists and the cached ZIP
+// bundles (backups/{scope}/exports/). Clients download a backup through a
+// token URL that getBackupDownloadUrl hands out after its own permission
+// check, never through a rule. So deny all direct client access:
+//
+// Inside `match /b/{bucket}/o { ... }`:
+
+    match /backups/{allPaths=**} {
+      allow read, write: if false;
+    }
+
+// If your project has a broad rule such as
+//   match /{allPaths=**} { allow read, write: if request.auth != null; }
+// this block must come BEFORE it or be more specific than it, otherwise any
+// signed-in user could read the archived pictures and videos.

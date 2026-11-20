@@ -59,6 +59,10 @@ class BackupRecord {
   final String createdByName;
   final DateTime? createdAt;
 
+  /// The pictures, videos and other files saved INSIDE this backup (not just
+  /// their links). Empty for backups made before media was archived.
+  final BackupMedia media;
+
   const BackupRecord({
     required this.id,
     required this.scope,
@@ -69,7 +73,11 @@ class BackupRecord {
     required this.label,
     required this.createdByName,
     required this.createdAt,
+    this.media = const BackupMedia(),
   });
+
+  /// Documents plus the media they point at.
+  int get totalBytes => sizeBytes + media.bytes;
 
   bool get isSafetyCopy => label == 'pre_restore';
   bool get isAutomatic => label == 'daily';
@@ -98,6 +106,57 @@ class BackupRecord {
       label: map['label'] as String? ?? 'manual',
       createdByName: map['createdByName'] as String? ?? '',
       createdAt: (map['createdAt'] as Timestamp?)?.toDate(),
+      media: BackupMedia.fromMap(map['media']),
+    );
+  }
+}
+
+/// The media saved inside one backup (`backups/{id}.media`, written by
+/// functions/backup_media.js).
+class BackupMedia {
+  /// Links that point at a file saved in the backup.
+  final int archived;
+
+  /// Distinct files saved (one file can be linked from several records).
+  final int files;
+  final int bytes;
+
+  /// Links whose file was already gone when the backup ran.
+  final int missing;
+
+  /// Links that were not saved: too large, an outside address, not in the
+  /// app's media folders, or the time allowed ran out.
+  final int skipped;
+
+  /// The time allowed ran out, so a later backup will finish the job.
+  final bool incomplete;
+
+  const BackupMedia({
+    this.archived = 0,
+    this.files = 0,
+    this.bytes = 0,
+    this.missing = 0,
+    this.skipped = 0,
+    this.incomplete = false,
+  });
+
+  bool get hasFiles => files > 0;
+
+  /// Links that could not be kept in the backup.
+  int get notSaved => missing + skipped;
+
+  factory BackupMedia.fromMap(Object? raw) {
+    if (raw is! Map) return const BackupMedia();
+
+    int n(String key) => (raw[key] as num?)?.toInt() ?? 0;
+
+    return BackupMedia(
+      archived: n('archived'),
+      files: n('blobs'),
+      bytes: n('bytes'),
+      missing: n('missing'),
+      skipped: n('skipped'),
+      incomplete: raw['incomplete'] == true,
     );
   }
 }

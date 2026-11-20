@@ -251,6 +251,7 @@ class _RestoreBackupDialogState extends ConsumerState<RestoreBackupDialog> {
 const _collectionLabels = {
   'reports': 'Reports',
   'responses': 'Responses',
+  'media': 'Photos, videos & files',
   'audit_logs': 'Audit logs',
 };
 
@@ -333,14 +334,17 @@ class _PreviewBody extends StatelessWidget {
         const SizedBox(height: 10),
         Text(
           mode == RestoreMode.overwrite
-              ? '"Different now" reports will be put back as in the backup. '
-                  'Audit logs that differ are kept as they are.'
+              ? '"Different now" reports and files will be put back as in the '
+                  'backup. Audit logs that differ are kept as they are.'
               : '"Different now" records are kept as they are.',
           style: const TextStyle(fontSize: 12, color: AppColors.text2),
         ),
         const Text(
-          '"Left out" is data that belongs to another station, or a '
-          'response whose report no longer exists.',
+          '"Left out" is data that belongs to another station, a '
+          'response whose report no longer exists, or a photo or video the '
+          'backup could not keep (it was already gone, too large, or an '
+          'outside link). Missing files are put back at their original '
+          'address, so the links in your reports work again.',
           style: TextStyle(fontSize: 12, color: AppColors.text2),
         ),
       ],

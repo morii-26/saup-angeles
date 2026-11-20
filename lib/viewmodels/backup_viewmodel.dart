@@ -89,7 +89,11 @@ class BackupViewModel extends Notifier<BackupState> {
     );
 
     try {
-      final link = await _repo.downloadLink(backup.id);
+      // A backup with photos / videos downloads as one .zip that holds them.
+      final link = await _repo.downloadLink(
+        backup.id,
+        bundle: backup.media.hasFiles,
+      );
       await openDownload(link.url, link.filename);
       return null;
     } catch (e) {

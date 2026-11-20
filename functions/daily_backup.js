@@ -51,6 +51,11 @@ const {
 const STATUS = "backup_status";
 const LABEL = "daily";
 
+// One run backs up every scope in turn inside a single 9 minute invocation,
+// so each scope may spend only this long starting new media copies. Copies
+// are shared between backups, so what is left over is done by the next day's.
+const DAILY_MEDIA_BUDGET_MS = 60 * 1000;
+
 const SYSTEM_CALLER = Object.freeze({
   kind: "system",
   uid: "system",
@@ -164,11 +169,7 @@ async function prune(db, scope) {
     const meta = byId.get(id);
 
     try {
-      if (meta.storagePath) {
-        await getStorage().bucket().file(meta.storagePath)
-            .delete({ignoreNotFound: true});
-      }
-
+      await backup.removeBackupFiles(getStorage().bucket(), {...meta, id});
       await db.collection(backup.BACKUPS).doc(id).delete();
 
       await audit(db, AuditAction.BACKUP_DELETED, id, {
@@ -181,6 +182,13 @@ async function prune(db, scope) {
     } catch (err) {
       logger.error("daily backup prune failed", {id, err: err.message});
     }
+  }
+
+  // Shared media copies that only the deleted backups needed.
+  if (expired.length > 0) {
+    await backup.gcMediaPool(db, scope).catch((err) => {
+      logger.error("daily backup media cleanup failed", {err: err.message});
+    });
   }
 
   return expired.length;
@@ -233,6 +241,7 @@ async function runTarget({db, target, realMs, appMs}) {
       scope,
       parts,
       label: LABEL,
+      mediaBudgetMs: DAILY_MEDIA_BUDGET_MS,
     });
 
     await ref.set({
@@ -243,6 +252,7 @@ async function runTarget({db, target, realMs, appMs}) {
       lastBackupId: meta.id,
       lastCounts: meta.counts,
       lastSizeBytes: meta.sizeBytes,
+      lastMedia: meta.media || FieldValue.delete(),
       lastError: FieldValue.delete(),
       runningSince: FieldValue.delete(),
     }, {merge: true});

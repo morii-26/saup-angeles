@@ -26,6 +26,23 @@ String describeContents(BackupRecord b) {
     );
   }
 
+  if (b.media.hasFiles) {
+    lines.add(
+      '${formatCount(b.media.files)} '
+      '${b.media.files == 1 ? 'photo/video/file' : 'photos, videos and files'}'
+      ' (${formatBytes(b.media.bytes)})',
+    );
+  }
+
+  if (b.media.notSaved > 0) {
+    final n = b.media.notSaved;
+
+    lines.add(
+      '${formatCount(n)} ${n == 1 ? 'link' : 'links'} could not be saved'
+      '${b.media.incomplete ? ' (finishes in the next backup)' : ''}',
+    );
+  }
+
   if (b.parts.contains(BackupPart.audits)) {
     lines.add('${formatCount(b.count('audit_logs'))} audit entries');
   }

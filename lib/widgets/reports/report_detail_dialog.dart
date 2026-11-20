@@ -696,7 +696,7 @@ class ReportDetailDialog extends ConsumerWidget {
           children: [
             _CardTitle(
               icon: Icons.attach_file,
-              title: 'Photos, Videos and Recordings (${report.attachments.length})',
+              title: 'Photos and Videos (${report.attachments.length})',
             ),
             ReportMediaSection(attachments: report.attachments),
           ],

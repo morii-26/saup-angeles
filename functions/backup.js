@@ -21,9 +21,16 @@
  *
  *   {"_":"header", ...}
  *   {"c":"reports","id":"<docId>","d":{...}}      (every document)
- *   {"_":"footer","counts":{...}}                 (written last)
+ *   {"_":"blob", ...}  {"_":"ref", ...}            (media manifest, v2)
+ *   {"_":"footer","counts":{...},"media":{...}}   (written last)
  *
  * The footer lets a restore refuse a truncated or edited file.
+ *
+ * Media: the pictures, videos and other files that reports and responses
+ * point at are copied INTO the backup (backup_media.js), not just linked:
+ * the manifest rows say which record each file belongs to, and a restore
+ * puts a deleted file back at its original path. Format 1 files (no media)
+ * can still be restored.
  *
  * Restore rules:
  *   - "missing" mode only recreates documents that no longer exist.
@@ -54,8 +61,11 @@ const {
 const {getStorage} = require("firebase-admin/storage");
 
 const {AuditAction, AuditCategory} = require("./audit");
+const media = require("./backup_media");
+const mediaLogic = require("./backup_media_logic");
 
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
+const READABLE_FORMATS = [1, 2];
 const BACKUPS = "backups";
 
 // What the UI calls a "part" and the collections behind it. A report is two
@@ -77,6 +87,12 @@ const STAMP_FIELDS = ["restoredFromBackup", "restoredAt"];
 const DERIVED_FIELDS = Object.freeze({reports: ["serviceStatuses"]});
 
 const CALLABLE_OPTIONS = {timeoutSeconds: 540, memory: "1GiB"};
+
+// How long a backup may keep starting NEW media copies. What is not copied
+// in time is recorded as such and picked up by the next backup (copies are
+// shared, so progress is never lost). The daily job passes a smaller budget
+// because it handles every scope in one run.
+const MEDIA_BUDGET_MS = 240 * 1000;
 
 /**
  * @param {*} value Any value.
@@ -383,9 +399,17 @@ async function* iterate(query) {
  * @param {Object} args.scope {scope, serviceID}.
  * @param {string[]} args.parts Any of "reports", "audits".
  * @param {string} args.label "manual", "pre_restore" or "daily".
+ * @param {number=} args.mediaBudgetMs Time allowed for new media copies.
  * @return {Promise<Object>} The metadata that was stored (with `id`).
  */
-async function takeBackup({db, caller, scope, parts, label}) {
+async function takeBackup({
+  db,
+  caller,
+  scope,
+  parts,
+  label,
+  mediaBudgetMs = MEDIA_BUDGET_MS,
+}) {
   const bucket = getStorage().bucket();
   const ref = db.collection(BACKUPS).doc();
   const id = ref.id;
@@ -398,6 +422,14 @@ async function takeBackup({db, caller, scope, parts, label}) {
   const counts = Object.fromEntries(collections.map((c) => [c, 0]));
 
   const file = bucket.file(storagePath);
+
+  // Media lives on reports and responses only.
+  const withMedia = parts.includes("reports");
+  const prefixes = mediaLogic.allowedPrefixes(
+      process.env.BACKUP_MEDIA_PREFIXES);
+  const collector = withMedia ? media.createCollector(prefixes) : null;
+  let archived = null;
+
   const out = file.createWriteStream({
     resumable: false,
     metadata: {
@@ -441,12 +473,33 @@ async function takeBackup({db, caller, scope, parts, label}) {
 
     for (const {collection, query} of sourcesFor(db, scope, parts)) {
       for await (const doc of iterate(query)) {
-        await writeLine({c: collection, id: doc.id, d: encode(doc.data())});
+        const data = doc.data();
+
+        await writeLine({c: collection, id: doc.id, d: encode(data)});
         counts[collection] += 1;
+
+        if (collector) collector.add(collection, doc.id, data);
       }
     }
 
-    await writeLine({_: "footer", counts});
+    if (collector) {
+      archived = await media.archiveMedia({
+        bucket,
+        scopeKey: scopeKey(scope),
+        refs: collector.refs,
+        prefixes,
+        budgetMs: mediaBudgetMs,
+      });
+
+      for (const row of archived.blobRows) await writeLine(row);
+      for (const row of archived.refRows) await writeLine(row);
+    }
+
+    await writeLine({
+      _: "footer",
+      counts,
+      media: archived ? archived.summary : null,
+    });
 
     out.end();
     await finished;
@@ -472,6 +525,28 @@ async function takeBackup({db, caller, scope, parts, label}) {
     createdByName: caller.name,
     createdByRole: caller.kind,
   };
+
+  if (archived) {
+    // The keys this backup needs, so shared copies are only ever deleted
+    // when no backup refers to them. Written before the metadata document:
+    // a listed backup always has it.
+    const keysFile = mediaLogic.keysPath(scopeKey(scope), id);
+
+    try {
+      await bucket.file(keysFile).save(
+          JSON.stringify({backupId: id, keys: archived.keys}),
+          {resumable: false, contentType: "application/json"},
+      );
+    } catch (err) {
+      await file.delete({ignoreNotFound: true}).catch(() => {});
+      logger.error("backup media keys failed", {id, err: err.message});
+      throw new HttpsError("internal", "The backup could not be completed.");
+    }
+
+    meta.mediaKeysPath = keysFile;
+    meta.media = archived.summary;
+    meta.mediaBytes = archived.summary.bytes;
+  }
 
   await ref.set({...meta, createdAt: FieldValue.serverTimestamp()});
 
@@ -582,12 +657,14 @@ function linesOf(file) {
  *
  * @param {Object} file A Cloud Storage file.
  * @param {Object} meta The backup's metadata document.
- * @return {Promise<Object>} {header, footer}.
+ * @return {Promise<Object>} {header, footer, hasMedia}.
  */
 async function verifyFile(file, meta) {
   const seen = {};
   let header = null;
   let footer = null;
+  let blobs = 0;
+  let refs = 0;
 
   try {
     for await (const line of linesOf(file)) {
@@ -599,6 +676,10 @@ async function verifyFile(file, meta) {
         header = row;
       } else if (row._ === "footer") {
         footer = row;
+      } else if (row._ === "blob") {
+        blobs += 1;
+      } else if (row._ === "ref") {
+        refs += 1;
       } else if (row.c) {
         seen[row.c] = (seen[row.c] || 0) + 1;
       }
@@ -615,8 +696,17 @@ async function verifyFile(file, meta) {
       "The backup file is incomplete or damaged, so nothing was restored.",
   );
 
-  if (!header || !footer || header.format !== FORMAT_VERSION) throw broken;
+  if (!header || !footer) throw broken;
+  if (!READABLE_FORMATS.includes(header.format)) throw broken;
   if (header.backupId !== meta.id) throw broken;
+
+  // The media manifest must be whole too: a damaged one would silently
+  // restore only some of the files.
+  if (footer.media) {
+    if (blobs !== footer.media.blobs || refs !== footer.media.refs) {
+      throw broken;
+    }
+  }
 
   for (const collection of header.collections) {
     if ((seen[collection] || 0) !== (footer.counts[collection] || 0)) {
@@ -624,7 +714,7 @@ async function verifyFile(file, meta) {
     }
   }
 
-  return {header, footer};
+  return {header, footer, hasMedia: Boolean(footer.media) && refs > 0};
 }
 
 /**
@@ -886,7 +976,7 @@ exports.restoreBackup = onCall(CALLABLE_OPTIONS, async (request) => {
   }
 
   // Refuse a damaged file before a single document is touched.
-  await verifyFile(file, meta);
+  const verified = await verifyFile(file, meta);
 
   // Overwriting can revert newer work, so keep a way back: snapshot what is
   // there now (reports only; audit logs are never overwritten).
@@ -914,6 +1004,22 @@ exports.restoreBackup = onCall(CALLABLE_OPTIONS, async (request) => {
     dryRun,
   });
 
+  // The pictures and videos: put back what is gone, report the rest.
+  if (verified.hasMedia && parts.includes("reports")) {
+    const manifest = await media.readManifest(linesOf(file));
+
+    stats.media = await media.restoreMedia({
+      bucket: getStorage().bucket(),
+      scopeKey: scopeKey(meta),
+      backupId: meta.id,
+      manifest,
+      collections,
+      prefixes: mediaLogic.allowedPrefixes(process.env.BACKUP_MEDIA_PREFIXES),
+      mode,
+      dryRun,
+    });
+  }
+
   if (!dryRun) {
     await auditBackup(
         db,
@@ -932,10 +1038,71 @@ exports.restoreBackup = onCall(CALLABLE_OPTIONS, async (request) => {
 // getBackupDownloadUrl / deleteBackup
 // ----------------------------------------------------------------------------
 
-exports.getBackupDownloadUrl = onCall(async (request) => {
+/**
+ * Every Cloud Storage file that belongs to a backup (not the shared media
+ * copies, which other backups may still need).
+ *
+ * @param {Object} bucket The default Storage bucket.
+ * @param {Object} meta The backup's metadata document.
+ * @return {Promise<void>} Resolves when they are deleted.
+ */
+async function removeBackupFiles(bucket, meta) {
+  const key = scopeKey(meta);
+  const paths = [
+    meta.storagePath,
+    mediaLogic.keysPath(key, meta.id),
+    mediaLogic.bundlePath(key, meta.id),
+  ];
+
+  for (const path of paths) {
+    if (path) await bucket.file(path).delete({ignoreNotFound: true});
+  }
+}
+
+/**
+ * Deletes the shared media copies of a scope that no remaining backup needs.
+ * Careful by design: if any backup's key list cannot be read, nothing is
+ * deleted.
+ *
+ * @param {Object} db The Firestore instance.
+ * @param {Object} scope {scope, serviceID}.
+ * @return {Promise<Object>} {deleted, kept} or {skipped: true}.
+ */
+async function gcMediaPool(db, scope) {
+  const bucket = getStorage().bucket();
+  const snap = await db.collection(BACKUPS)
+      .where("scope", "==", scope.scope)
+      .where("serviceID", "==", scope.serviceID)
+      .get();
+
+  const keep = new Set();
+
+  for (const doc of snap.docs) {
+    const path = doc.get("mediaKeysPath");
+
+    if (!path) continue;
+
+    try {
+      const [buffer] = await bucket.file(path).download();
+
+      for (const key of JSON.parse(buffer.toString("utf8")).keys || []) {
+        keep.add(key);
+      }
+    } catch (err) {
+      logger.warn("media gc skipped", {backup: doc.id, err: err.message});
+
+      return {skipped: true};
+    }
+  }
+
+  return media.pruneMediaPool({bucket, scopeKey: scopeKey(scope), keep});
+}
+
+exports.getBackupDownloadUrl = onCall(CALLABLE_OPTIONS, async (request) => {
   const db = getFirestore();
   const caller = await resolveCaller(db, request);
-  const backupId = clean((request.data || {}).backupId);
+  const data = request.data || {};
+  const backupId = clean(data.backupId);
   const meta = await loadBackup(db, caller, backupId);
 
   const bucket = getStorage().bucket();
@@ -946,7 +1113,53 @@ exports.getBackupDownloadUrl = onCall(async (request) => {
     throw new HttpsError("not-found", "The backup file is missing.");
   }
 
-  const [info] = await file.getMetadata();
+  // A bundle (documents + pictures + videos) when the backup has media and
+  // the caller asked for it; the plain documents file otherwise.
+  const wantsBundle = clean(data.format) === "zip" &&
+    Boolean(meta.media) && meta.media.archived > 0;
+
+  let target = file;
+  let filename = meta.filename || `${meta.id}.ndjson`;
+  let storagePath = meta.storagePath;
+
+  if (wantsBundle) {
+    const key = scopeKey(meta);
+
+    storagePath = mediaLogic.bundlePath(key, meta.id);
+    target = bucket.file(storagePath);
+    filename = filename.replace(/\.ndjson$/, "") + ".zip";
+
+    const [built] = await target.exists();
+
+    if (!built) {
+      const manifest = await media.readManifest(linesOf(file));
+
+      try {
+        await media.buildBundle({
+          bucket,
+          scopeKey: key,
+          meta,
+          mainFile: file,
+          manifest,
+          destination: target,
+          token: crypto.randomUUID(),
+        });
+      } catch (err) {
+        if (err.code === "bundle_too_large") {
+          throw new HttpsError(
+              "failed-precondition",
+              "This backup's pictures and videos are too large to download " +
+              "as one file. You can still restore from it.",
+          );
+        }
+
+        logger.error("backup bundle failed", {id: meta.id, err: err.message});
+        throw new HttpsError("internal", "The download could not be built.");
+      }
+    }
+  }
+
+  const [info] = await target.getMetadata();
   const token = ((info.metadata || {}).firebaseStorageDownloadTokens || "")
       .split(",")[0];
 
@@ -960,27 +1173,38 @@ exports.getBackupDownloadUrl = onCall(async (request) => {
       caller,
       AuditAction.BACKUP_DOWNLOADED,
       meta.id,
-      {scope: meta.scope, serviceID: meta.serviceID},
+      {
+        scope: meta.scope,
+        serviceID: meta.serviceID,
+        format: wantsBundle ? "zip" : "ndjson",
+      },
   );
 
-  const encodedPath = encodeURIComponent(meta.storagePath);
+  const encodedPath = encodeURIComponent(storagePath);
 
   return {
     url: `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/` +
       `${encodedPath}?alt=media&token=${token}`,
-    filename: meta.filename || `${meta.id}.ndjson`,
+    filename,
+    format: wantsBundle ? "zip" : "ndjson",
   };
 });
 
-exports.deleteBackup = onCall(async (request) => {
+exports.deleteBackup = onCall(CALLABLE_OPTIONS, async (request) => {
   const db = getFirestore();
   const caller = await resolveCaller(db, request);
   const backupId = clean((request.data || {}).backupId);
   const meta = await loadBackup(db, caller, backupId);
 
-  await getStorage().bucket().file(meta.storagePath)
-      .delete({ignoreNotFound: true});
+  await removeBackupFiles(getStorage().bucket(), meta);
   await db.collection(BACKUPS).doc(meta.id).delete();
+
+  // Shared media copies go once nothing else needs them. A failure here
+  // only leaves copies behind for the next cleanup; the backup is deleted.
+  if (meta.mediaKeysPath) {
+    await gcMediaPool(db, {scope: meta.scope, serviceID: meta.serviceID})
+        .catch((err) => logger.error("media gc failed", {err: err.message}));
+  }
 
   await auditBackup(db, request, caller, AuditAction.BACKUP_DELETED, meta.id, {
     scope: meta.scope,
@@ -1002,5 +1226,7 @@ exports._internals = {
   verifyFile,
   takeBackup,
   scopeKey,
+  removeBackupFiles,
+  gcMediaPool,
   BACKUPS,
 };
