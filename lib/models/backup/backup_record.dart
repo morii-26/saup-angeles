@@ -53,7 +53,8 @@ class BackupRecord {
   final Map<String, int> counts;
   final int sizeBytes;
 
-  /// 'manual', or 'pre_restore' for the automatic safety copy.
+  /// 'manual', 'pre_restore' (the safety copy taken before an overwriting
+  /// restore) or 'daily' (the automatic daily backup).
   final String label;
   final String createdByName;
   final DateTime? createdAt;
@@ -71,6 +72,7 @@ class BackupRecord {
   });
 
   bool get isSafetyCopy => label == 'pre_restore';
+  bool get isAutomatic => label == 'daily';
   bool get isStationBackup => scope == 'dispatcher';
 
   int count(String collection) => counts[collection] ?? 0;

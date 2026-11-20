@@ -96,6 +96,10 @@ const verificationNotifications = require("./verification_notifications");
 exports.notifyVerificationArrival =
   verificationNotifications.notifyVerificationArrival;
 
+// Super Admin alert when a citizen edits their profile.
+exports.notifyProfileEdited =
+  verificationNotifications.notifyProfileEdited;
+
 // Twice-daily digest of accounts that have waited too long (see
 // verification_digest.js).
 const verificationDigest = require("./verification_digest");
@@ -109,6 +113,13 @@ exports.staleVerificationDigest =
 const verifiedSnapshot = require("./verified_snapshot");
 
 exports.onUserVerified = verifiedSnapshot.onUserVerified;
+// A new snapshot whenever an approved profile is edited, so reports filed
+// afterwards carry the latest details.
+exports.onUserProfileEdited = verifiedSnapshot.onUserProfileEdited;
+
+// Daily automatic backup for the Super Admin (system) and every station
+// (dispatcher). Runs hourly and backs up when today's backup is due.
+exports.dailyBackup = require("./daily_backup").dailyBackup;
 exports.stampReporterSnapshotOnCreate =
   verifiedSnapshot.stampReporterSnapshotOnCreate;
 

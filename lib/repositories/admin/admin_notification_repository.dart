@@ -11,4 +11,9 @@ abstract class AdminNotificationRepository {
   /// first. Unlike [watchArrivals] this includes what already existed, so an
   /// alert written while no Super Admin was signed in is still waiting here.
   Stream<List<AdminNotification>> watchUnverifiedAlerts({int limit = 100});
+
+  /// The newest profile-edit alerts (`profile_edit`), live, newest first.
+  /// Includes what already existed, so an edit made while no Super Admin was
+  /// signed in is still waiting in the bell.
+  Stream<List<AdminNotification>> watchProfileEdits({int limit = 50});
 }

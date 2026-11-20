@@ -1,10 +1,15 @@
 import '/models/backup/backup_audience.dart';
 import '/models/backup/backup_record.dart';
+import '/models/backup/backup_status.dart';
 
 abstract class BackupRepository {
   /// Newest first. A Super Admin sees every backup; a dispatcher only their
   /// own station's (firestore.rules enforce the same).
   Stream<List<BackupRecord>> watchBackups(BackupAudience audience);
+
+  /// How the daily automatic backup of this audience's scope is doing, live.
+  /// Emits [BackupStatus.none] until the first automatic run has happened.
+  Stream<BackupStatus> watchStatus(BackupAudience audience);
 
   Future<void> createBackup(Set<BackupPart> parts);
 

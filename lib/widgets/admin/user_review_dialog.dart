@@ -10,6 +10,7 @@ import '/utils/app_colors.dart';
 import '/utils/snackbar_helper.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
+import '/widgets/common/updated_ago_text.dart';
 
 Future<void> showUserReviewDialog(BuildContext context, CitizenUser user) {
   return showAppDialog<void>(
@@ -261,7 +262,8 @@ class UserReviewDialog extends ConsumerWidget {
           ),
           if (user.details.isNotEmpty ||
               user.birthDate != null ||
-              user.createdAt != null)
+              user.createdAt != null ||
+              user.updatedAt != null)
             DialogSection(
               title: 'Profile Details',
               icon: Icons.person_outline,
@@ -276,6 +278,30 @@ class UserReviewDialog extends ConsumerWidget {
                     DialogField(
                       label: 'Account Created',
                       value: user.createdAtLabel!,
+                    ),
+                  // One field only: the old "Profile Updated At" and
+                  // "Updated At" rows both come from this value. Relative
+                  // time first (it is what the reviewer wants to know), the
+                  // exact time underneath.
+                  if (user.updatedAt != null)
+                    DialogField(
+                      label: 'Profile Updated',
+                      valueWidget: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          UpdatedAgoText(time: user.updatedAt!),
+                          if (user.updatedAtLabel != null)
+                            Text(
+                              user.updatedAtLabel!,
+                              softWrap: true,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.text3,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   for (final e in user.details.entries)
                     DialogField(label: e.key, value: e.value),

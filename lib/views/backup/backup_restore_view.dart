@@ -9,6 +9,7 @@ import '/utils/admin/date_format.dart';
 import '/utils/app_colors.dart';
 import '/utils/backup_format.dart';
 import '/utils/snackbar_helper.dart';
+import '/widgets/backup/auto_backup_status_card.dart';
 import '/widgets/backup/restore_backup_dialog.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
@@ -125,16 +126,20 @@ class _BackupRestoreViewState extends ConsumerState<BackupRestoreView> {
             title: 'How backups work',
             message: audience.isSuperAdmin
                 ? 'A backup is a saved copy of the reports (and, if you '
-                    'choose, the audit logs) of every station. Restoring '
+                    'choose, the audit logs) of every station. One is also '
+                    'saved automatically every day. Restoring '
                     'brings deleted records back. Photos, videos and audio '
                     'attached to reports are not copied, only the links to '
                     'them.'
                 : 'A backup is a saved copy of your station\'s reports and '
-                    'the responses your station made to them. Restoring '
+                    'the responses your station made to them. One is also '
+                    'saved automatically every day. Restoring '
                     'brings deleted records back. Photos, videos and audio '
                     'attached to reports are not copied, only the links to '
                     'them.',
           ),
+          const SizedBox(height: 16),
+          AutoBackupStatusCard(audience: audience),
           const SizedBox(height: 16),
           _Card(
             title: 'Create a backup',
@@ -309,24 +314,45 @@ class _TypeChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final safety = backup.isSafetyCopy;
+    final daily = backup.isAutomatic;
+
+    final (label, message, color, bg) = safety
+        ? (
+            'Before restore',
+            'Saved automatically just before a restore that overwrote '
+                'reports. Use it to undo that restore.',
+            AppColors.warning,
+            AppColors.warningBg,
+          )
+        : daily
+            ? (
+                'Daily (auto)',
+                'Saved automatically by the daily backup. The newest ones '
+                    'are kept and older ones are removed.',
+                AppColors.success,
+                AppColors.successBg,
+              )
+            : (
+                'Manual',
+                'Saved by a person using "Back Up Now".',
+                AppColors.active,
+                AppColors.activeBg,
+              );
 
     return Tooltip(
-      message: safety
-          ? 'Saved automatically just before a restore that overwrote '
-              'reports. Use it to undo that restore.'
-          : 'Saved by a person using "Back Up Now".',
+      message: message,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
-          color: safety ? AppColors.warningBg : AppColors.activeBg,
+          color: bg,
           borderRadius: BorderRadius.circular(999),
         ),
         child: Text(
-          safety ? 'Before restore' : 'Manual',
+          label,
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: safety ? AppColors.warning : AppColors.active,
+            color: color,
           ),
         ),
       ),

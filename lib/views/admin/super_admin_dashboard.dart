@@ -126,7 +126,20 @@ class SuperAdminDashboardPage extends ConsumerWidget {
       showVerificationArrival(
         context,
         arrival,
-        onReview: () => nav.select(SuperAdminTabs.userVerification),
+        onReview: () {
+          nav.select(SuperAdminTabs.userVerification);
+
+          // A profile edit is about one account: open it directly.
+          if (arrival.alertType != VerificationAlertType.profileEdit) return;
+
+          final users = ref.read(citizenUsersProvider).value ?? const [];
+          for (final user in users) {
+            if (user.uid == arrival.userId) {
+              showUserReviewDialog(context, user);
+              return;
+            }
+          }
+        },
       );
     });
 

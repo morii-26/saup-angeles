@@ -22,6 +22,15 @@
  *      reports) and the Super Admin both read it with no extra lookup.
  *   3. The dashboards prefer `reporterSnapshot` over the live profile (see
  *      lib/models/reporter_snapshot.dart).
+ *   Lifecycle lock: a report's copy is written exactly once, when the report
+ *   is CREATED (verified or not), and is never replaced: not by a later
+ *   profile edit, not by the reporter's later verification, not when the
+ *   report is accepted, dispatched or resolved. Clients cannot write the
+ *   field (firestore.rules) and stampReportOnce refuses to overwrite it.
+ *   4. Every later edit of an approved profile appends one more snapshot
+ *      (source "profile_edit", see onUserProfileEdited). Reports filed AFTER
+ *      the edit are stamped from it; reports filed BEFORE it keep the copy
+ *      they already have, because stampReportOnce never overwrites.
  *
  * Only identity fields are copied (name, contact number, address, email on
  * the users-side snapshot). Medical data is never read.
@@ -40,6 +49,8 @@ const {
   getFirestore,
 } = require("firebase-admin/firestore");
 const logger = require("firebase-functions/logger");
+
+const {detectProfileEdit, millisOf} = require("./profile_edit_logic");
 
 // Firestore triggers must run in the database's region.
 const TRIGGER_OPTIONS = {region: "asia-southeast1"};
@@ -158,6 +169,47 @@ function reportCopyOf(snapshotID, snapshot) {
     address: snapshot.address || "",
     verifiedAt: snapshot.verifiedAt || snapshot.capturedAt || Timestamp.now(),
     capturedAt: snapshot.capturedAt || Timestamp.now(),
+    // When the reporter last edited the profile this copy was taken from.
+    // Null for snapshots taken at verification (no edit involved).
+    profileUpdatedAt: snapshot.profileUpdatedAt || null,
+    // Where the copy came from (verification / profile_edit / legacy) and
+    // when it was written onto the report.
+    source: snapshot.source || "verification",
+    lockedAt: Timestamp.now(),
+  };
+}
+
+/**
+ * The copy for a report filed by an account that is NOT verified (yet): the
+ * profile exactly as it is at the moment of filing. There is no
+ * `verifiedSnapshots` document behind it, so the id is derived from the
+ * report. Being verified later does not replace it.
+ *
+ * @param {string} reportId The report being created.
+ * @param {Object} user The `users` document's fields.
+ * @return {?Object} The `reporterSnapshot` map, or null when the profile has
+ *     no name, contact number or address to lock.
+ */
+function creationCopyOf(reportId, user) {
+  const identity = identityOf(user);
+  if (!identity.fullName && !identity.contactNumber && !identity.address) {
+    return null;
+  }
+
+  const updatedMs = millisOf(user.updatedAt);
+  const now = Timestamp.now();
+
+  return {
+    snapshotID: `creation_${reportId}`,
+    fullName: identity.fullName,
+    contactNumber: identity.contactNumber,
+    address: identity.address,
+    verifiedAt: null,
+    capturedAt: now,
+    profileUpdatedAt: updatedMs === null ?
+      null : Timestamp.fromMillis(updatedMs),
+    source: "creation",
+    lockedAt: now,
   };
 }
 
@@ -222,6 +274,43 @@ async function latestSnapshot(uid, user) {
     if (again.empty) throw err;
     return {id: again.docs[0].id, data: again.docs[0].data()};
   }
+}
+
+/**
+ * Whether the live profile no longer matches a snapshot (the reporter edited
+ * it and the edit trigger has not written its snapshot yet).
+ *
+ * @param {Object} snapshot A snapshot document's fields.
+ * @param {Object} identity The live identity from identityOf().
+ * @return {boolean} True when name, contact number or address differ.
+ */
+function snapshotIsStale(snapshot, identity) {
+  return ["fullName", "contactNumber", "address"]
+      .some((key) => (snapshot[key] || "") !== (identity[key] || ""));
+}
+
+/**
+ * Builds the snapshot document written when an approved profile is edited.
+ *
+ * @param {Object} after The `users` document after the edit.
+ * @param {Object} identity The live identity from identityOf().
+ * @param {string[]} changed Readable names of what changed.
+ * @return {Object} The `verifiedSnapshots` document's fields.
+ */
+function profileEditSnapshot(after, identity, changed) {
+  const updatedMs = millisOf(after.updatedAt);
+
+  return {
+    ...identity,
+    // The approval this profile is still under, not the edit time.
+    verifiedAt: after.verifiedAt || Timestamp.now(),
+    verifiedBy: typeof after.verifiedBy === "string" ? after.verifiedBy : "",
+    profileUpdatedAt: updatedMs === null ?
+      Timestamp.now() : Timestamp.fromMillis(updatedMs),
+    capturedAt: FieldValue.serverTimestamp(),
+    source: "profile_edit",
+    changed,
+  };
 }
 
 /**
@@ -312,16 +401,91 @@ async function handleReportCreated(event) {
   const userDoc = await getFirestore().collection("users").doc(uid).get();
   if (!userDoc.exists) return;
 
-  const snapshot = await latestSnapshot(uid, userDoc.data());
-  if (!snapshot) return; // not verified: stamped later, at verification
+  const user = userDoc.data();
+  let snapshot = await latestSnapshot(uid, user);
+
+  if (!snapshot) {
+    // Not verified yet. Lock the profile as it is NOW, at creation, so a
+    // later edit (or the later verification) cannot change this report.
+    const copy = creationCopyOf(event.params.reportId, user);
+    if (copy) await stampReportOnce(event.data.ref, copy);
+    return;
+  }
+
+  // The reporter may have edited their profile a moment before filing, so
+  // the edit trigger could still be running. Take the snapshot here so this
+  // report carries the latest details rather than the previous ones. The
+  // trigger's own snapshot (a different id) is just one more audit entry.
+  const identity = identityOf(user);
+  if (identity.fullName && snapshotIsStale(snapshot.data, identity)) {
+    const id = `catchup_${event.id}`;
+    const ref = getFirestore().collection("users").doc(uid)
+        .collection(SNAPSHOTS).doc(id);
+
+    try {
+      await ref.create(profileEditSnapshot(user, identity, []));
+    } catch (err) {
+      if (err.code !== 6) throw err; // 6 = ALREADY_EXISTS: a retry.
+    }
+
+    snapshot = {id, data: (await ref.get()).data()};
+  }
 
   await stampReportOnce(
       event.data.ref, reportCopyOf(snapshot.id, snapshot.data));
 }
 
+/**
+ * Profile-edit trigger: an approved reporter changed their profile, so
+ * append a new snapshot. It is NOT written onto any existing report.
+ *
+ * @param {Object} event The Firestore update event for `users/{userId}`.
+ * @return {Promise<void>} Resolves when done.
+ */
+async function handleUserProfileEdited(event) {
+  if (!event.data) return;
+
+  const before = event.data.before.data() || {};
+  const after = event.data.after.data() || {};
+  const uid = event.params.userId;
+
+  // The approval itself is onUserVerified's job; only edits made while the
+  // account stays approved are handled here.
+  if (!isApproved(before.verificationStatus) ||
+      !isApproved(after.verificationStatus)) {
+    return;
+  }
+
+  const edit = detectProfileEdit(before, after, identityOf);
+  if (!edit.edited) return;
+
+  const identity = identityOf(after);
+  if (!identity.fullName) {
+    logger.warn("edited profile has no name; no snapshot written", {uid});
+    return;
+  }
+
+  // event.id is stable across retries, so a retried run reuses the document.
+  const ref = getFirestore().collection("users").doc(uid)
+      .collection(SNAPSHOTS).doc(event.id);
+
+  try {
+    await ref.create(profileEditSnapshot(after, identity, edit.changed));
+  } catch (err) {
+    if (err.code !== 6) throw err; // 6 = ALREADY_EXISTS: a retry, carry on.
+  }
+
+  logger.info("profile edit snapshot written", {uid, changed: edit.changed});
+}
+
 exports.onUserVerified = onDocumentUpdated(
     {...TRIGGER_OPTIONS, document: "users/{userId}"},
     handleUserUpdated,
+);
+
+exports.onUserProfileEdited = onDocumentUpdated(
+    {...TRIGGER_OPTIONS, document: "users/{userId}"},
+    handleUserProfileEdited,
 );
 
 exports.stampReporterSnapshotOnCreate = onDocumentCreated(
@@ -334,7 +498,10 @@ exports.isApproved = isApproved;
 exports.identityOf = identityOf;
 exports.readAddress = readAddress;
 exports.reportCopyOf = reportCopyOf;
+exports.creationCopyOf = creationCopyOf;
 exports.stampReportOnce = stampReportOnce;
 exports.latestSnapshot = latestSnapshot;
 exports.handleUserUpdated = handleUserUpdated;
+exports.handleUserProfileEdited = handleUserProfileEdited;
+exports.snapshotIsStale = snapshotIsStale;
 exports.handleReportCreated = handleReportCreated;

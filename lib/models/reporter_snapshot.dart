@@ -1,13 +1,15 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '/utils/epoch_millis.dart';
 
-/// The reporter's identity as it was when their profile was verified, copied
-/// onto the report (`reports/{id}.reporterSnapshot`).
+/// The reporter's identity as it was when the report was FILED, copied onto
+/// the report (`reports/{id}.reporterSnapshot`).
 ///
-/// Written ONLY by the Cloud Functions in functions/verified_snapshot.js and
-/// never changed afterwards (firestore.rules treat the field as server-owned),
-/// so a reporter who edits their live profile later cannot alter what the
-/// Dispatcher and Super Admin dashboards show for an incident that was already
-/// filed. Both dashboards read the same shared dialog / table code, so this one
+/// Written ONLY by the Cloud Functions in functions/verified_snapshot.js,
+/// once, when the report is created, and never changed afterwards
+/// (firestore.rules treat the field as server-owned). It therefore stays the
+/// same while the report is pending, ongoing and after it is resolved: a
+/// reporter who edits their live profile, or gets verified, later cannot
+/// alter what the Dispatcher and Super Admin dashboards show for an incident
+/// that was already filed. Both dashboards read the same shared dialog / table code, so this one
 /// model is the single source for both.
 ///
 /// Only what the dashboards display is copied: name, contact number and the
@@ -25,12 +27,34 @@ class ReporterSnapshot {
   /// When the Super Admin approved the profile (the moment that was locked).
   final DateTime? verifiedAt;
 
+  /// When the reporter last edited the profile this copy was taken from.
+  /// Null for a copy taken at verification (no edit was involved) and for
+  /// reports that predate it. Read leniently: Timestamp, epoch milliseconds
+  /// or an ISO string all work, anything else is null.
+  final DateTime? profileUpdatedAt;
+
+  /// Where the copy came from: `creation` (account not verified when the
+  /// report was filed, so the profile as it was at filing), `verification`,
+  /// `profile_edit` or `legacy`. Empty for reports stamped before this field.
+  final String source;
+
+  /// When the copy was written onto the report: moments after it was filed.
+  /// Null for reports stamped before this field existed.
+  final DateTime? lockedAt;
+
+  /// True when the copy is the profile as it was at filing, not a verified
+  /// one.
+  bool get isCreationCapture => source == 'creation';
+
   const ReporterSnapshot({
     required this.snapshotID,
     required this.fullName,
     this.contactNumber = '',
     this.address = '',
     this.verifiedAt,
+    this.profileUpdatedAt,
+    this.source = '',
+    this.lockedAt,
   });
 
   bool get hasName => fullName.trim().isNotEmpty;
@@ -49,7 +73,10 @@ class ReporterSnapshot {
       fullName: text('fullName'),
       contactNumber: text('contactNumber'),
       address: text('address'),
-      verifiedAt: (map['verifiedAt'] as Timestamp?)?.toDate(),
+      verifiedAt: parseEpochDateTime(map['verifiedAt']),
+      profileUpdatedAt: parseEpochDateTime(map['profileUpdatedAt']),
+      source: text('source'),
+      lockedAt: parseEpochDateTime(map['lockedAt']),
     );
 
     // An empty map is not a snapshot: nothing was locked.

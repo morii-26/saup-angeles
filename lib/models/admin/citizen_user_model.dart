@@ -129,6 +129,22 @@ class CitizenUser {
   }
   final DateTime? createdAt;
 
+  /// When the reporter last saved changes to their profile (`users.updatedAt`,
+  /// falling back to the older `profileUpdatedAt` key when only that exists).
+  /// The reporter app may write it as a Firestore Timestamp, int64 epoch
+  /// milliseconds, a numeric string or an ISO-8601 string; every one of them
+  /// reads here and anything else (or a missing field) is null, never an
+  /// exception.
+  final DateTime? updatedAt;
+
+  /// `Oct 12, 2026 - 3:45 PM`, or null when the update time is unknown.
+  String? get updatedAtLabel {
+    final at = updatedAt;
+    if (at == null) return null;
+
+    return at.millisecondsSinceEpoch.toReadableDateTime();
+  }
+
   /// Date of birth. Stored as int64 epoch milliseconds in `users`; null when
   /// missing or unreadable.
   final DateTime? birthDate;
@@ -206,6 +222,7 @@ class CitizenUser {
     required this.reviewedAt,
     required this.reviewedBy,
     required this.createdAt,
+    this.updatedAt,
     this.birthDate,
     required this.submittedAt,
     required this.isSetup,
@@ -228,6 +245,8 @@ class CitizenUser {
     'verificationStatus', 'verifiedAt', 'verifiedBy', 'rejectionReason',
     'rejectionCode', 'canResubmit', 'reviewedAt', 'reviewedBy',
     'rejectedAt', 'rejectedBy', 'createdAt', 'verificationSubmittedAt',
+    // Shown once, as the single "Updated At" field, never in the generic list.
+    'updatedAt', 'profileUpdatedAt', 'updated_at', 'profile_updated_at',
     'birthDate',
     'isSetup', 'firstName',
     'middleName', 'lastName', 'fullName', 'displayName', 'name', 'email',
@@ -363,6 +382,7 @@ class CitizenUser {
           ? null
           : text([UserVerificationFields.reviewedBy]),
       createdAt: time('createdAt'),
+      updatedAt: time('updatedAt') ?? time('profileUpdatedAt'),
       birthDate: parseBirthDate(map['birthDate'], now: AppClock.now()),
       submittedAt: time(UserVerificationFields.submittedAt),
       isSetup: map['isSetup'] == true,

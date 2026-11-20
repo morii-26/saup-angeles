@@ -11,3 +11,26 @@ String relativeTimeLabel(DateTime time, DateTime now) {
 
   return '${diff.inDays} d ago';
 }
+
+/// "Updated just now", "Updated 1 minute ago", "Updated 3 hours ago",
+/// "Updated 2 days ago", "Updated 1 month ago", "Updated 2 years ago".
+///
+/// Whole units, rounded down, with singular/plural handled. A time slightly
+/// in the future (a device clock a little ahead) reads as "just now" instead
+/// of a negative number. [now] is a parameter for the same reason as in
+/// [relativeTimeLabel].
+String updatedAgoLabel(DateTime time, DateTime now) {
+  final diff = now.difference(time);
+
+  String unit(int n, String word) => '$n $word${n == 1 ? '' : 's'}';
+
+  if (diff.inSeconds < 60) return 'Updated just now';
+  if (diff.inMinutes < 60) return 'Updated ${unit(diff.inMinutes, 'minute')} ago';
+  if (diff.inHours < 24) return 'Updated ${unit(diff.inHours, 'hour')} ago';
+  if (diff.inDays < 30) return 'Updated ${unit(diff.inDays, 'day')} ago';
+  if (diff.inDays < 365) {
+    return 'Updated ${unit(diff.inDays ~/ 30, 'month')} ago';
+  }
+
+  return 'Updated ${unit(diff.inDays ~/ 365, 'year')} ago';
+}

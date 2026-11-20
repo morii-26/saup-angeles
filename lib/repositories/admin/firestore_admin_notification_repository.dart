@@ -42,14 +42,23 @@ class FirestoreAdminNotificationRepository
 
   @override
   Stream<List<AdminNotification>> watchUnverifiedAlerts({int limit = 100}) {
-    // One equality filter and no orderBy, so no composite index is needed;
-    // the newest-first sort happens here.
+    return _watchByType(VerificationAlertType.unverifiedThreeDays, limit);
+  }
+
+  @override
+  Stream<List<AdminNotification>> watchProfileEdits({int limit = 50}) {
+    return _watchByType(VerificationAlertType.profileEdit, limit);
+  }
+
+  // One equality filter and no orderBy, so no composite index is needed;
+  // the newest-first sort happens here.
+  Stream<List<AdminNotification>> _watchByType(
+    VerificationAlertType type,
+    int limit,
+  ) {
     return _firestore
         .collection('admin_notifications')
-        .where(
-          'alertType',
-          isEqualTo: VerificationAlertType.unverifiedThreeDays.code,
-        )
+        .where('alertType', isEqualTo: type.code)
         .limit(limit)
         .snapshots()
         .map((snapshot) {

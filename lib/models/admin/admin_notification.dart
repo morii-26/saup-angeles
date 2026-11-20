@@ -17,7 +17,11 @@ enum VerificationAlertType {
 
   /// Scheduled, one per account: it has been unverified for 3 days or more
   /// (functions/unverified_account_alerts.js).
-  unverifiedThreeDays('unverified_3_days');
+  unverifiedThreeDays('unverified_3_days'),
+
+  /// A citizen who had finished setting up edited their profile
+  /// (functions/verification_notifications.js, notifyProfileEdited).
+  profileEdit('profile_edit');
 
   const VerificationAlertType(this.code);
 
@@ -59,6 +63,10 @@ class AdminNotification {
   /// unverified when the alert was written. Zero for other alerts.
   final int daysUnverified;
 
+  /// Profile-edit alert only: which kinds of details changed ("name",
+  /// "contact number", ...). Never the values. Empty for other alerts.
+  final List<String> changedFields;
+
   const AdminNotification({
     required this.id,
     required this.alertType,
@@ -69,6 +77,7 @@ class AdminNotification {
     this.staleCount = 0,
     this.criticalCount = 0,
     this.daysUnverified = 0,
+    this.changedFields = const [],
   });
 
   /// A digest that includes accounts waiting over 48 hours.
@@ -113,6 +122,8 @@ class AdminNotification {
                 'Account $userName has been unverified for '
                     '${count('daysUnverified') == 0 ? 3 : count('daysUnverified')}'
                     ' days. Action required.',
+              VerificationAlertType.profileEdit =>
+                '$userName updated their profile.',
             }
           : text('message'),
       createdAt: parseEpochDateTime(
@@ -122,6 +133,11 @@ class AdminNotification {
       staleCount: count('staleCount'),
       criticalCount: count('criticalCount'),
       daysUnverified: count('daysUnverified'),
+      changedFields: [
+        if (map['changedFields'] case final List fields)
+          for (final f in fields)
+            if (f is String && f.trim().isNotEmpty) f.trim(),
+      ],
     );
   }
 }

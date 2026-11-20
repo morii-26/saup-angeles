@@ -154,10 +154,10 @@ class ReportModel {
   final int nearbyReportCount;
 
   // [snapshot] The reporter's name / contact number / profile address as they
-  // were when the account was verified. Server-written once and never edited
-  // (see ReporterSnapshot), so it is deliberately NOT part of toMap() or
-  // toSmsMap(): updateReport() must never touch it. Null for guests, for
-  // unverified reporters and for reports that predate snapshots.
+  // were when the report was filed. Server-written once at creation and never
+  // edited (see ReporterSnapshot), so it is deliberately NOT part of toMap()
+  // or toSmsMap(): updateReport() must never touch it. Null for guests and
+  // for reports that predate snapshots.
   final ReporterSnapshot? reporterSnapshot;
 
   // How precise the reported position is: the GPS horizontal accuracy, in
@@ -240,14 +240,19 @@ class ReportModel {
   /// points at a users doc.
   bool get hasAppUser => userID.isNotEmpty;
 
-  /// The reporter's name from the locked verified-profile snapshot, or null
-  /// when there is none. Every table, dialog, map card, search and PDF prefers
-  /// this over the live `users` name, so editing a profile after verification
-  /// cannot rewrite history.
+  /// The reporter's name as it was when the report was filed, or null when
+  /// nothing was captured. In order: the locked snapshot, then the name
+  /// stored on the report itself (written at creation: SMS-ingested and
+  /// legacy reports). Every table, dialog, map card, search and PDF prefers
+  /// this over the live `users` name, so editing a profile later cannot
+  /// rewrite history, whether the report is ongoing or resolved.
   String? get lockedReporterName {
     final s = reporterSnapshot;
+    if (s != null && s.hasName) return s.fullName;
 
-    return s != null && s.hasName ? s.fullName : null;
+    final stored = reporterName.trim();
+
+    return stored.isEmpty ? null : stored;
   }
 
   /// True when name / contact / address come from the locked snapshot.

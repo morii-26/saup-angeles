@@ -24,6 +24,12 @@ const {onDocumentUpdated} = require("firebase-functions/v2/firestore");
 const {Timestamp, getFirestore} = require("firebase-admin/firestore");
 const logger = require("firebase-functions/logger");
 
+const {identityOf} = require("./verified_snapshot");
+const {
+  detectProfileEdit,
+  profileEditMessage,
+} = require("./profile_edit_logic");
+
 // Firestore triggers must run in the same region as the database
 // (asia-southeast1 for this project), like the audit triggers.
 const TRIGGER_OPTIONS = {region: "asia-southeast1"};
@@ -41,6 +47,8 @@ const AlertType = Object.freeze({
   RESUBMISSION: "resubmission",
   STALE_DIGEST: "stale_digest",
   UNVERIFIED_3_DAYS: "unverified_3_days",
+  // A set-up citizen edited their profile (see handleProfileEdited).
+  PROFILE_EDIT: "profile_edit",
 });
 
 /**
@@ -201,9 +209,72 @@ async function handleUserUpdated(event) {
   }
 }
 
+/**
+ * Handles one update of a `users` document: when a citizen who had already
+ * finished setting up edits their profile, writes a `profile_edit` admin
+ * notification so the Super Admin's bell shows it.
+ *
+ * Skipped when the update is an arrival in the review queue (a first
+ * setup or a resubmission): that already has its own notification.
+ *
+ * @param {Object} event The Firestore document-updated event.
+ * @return {Promise<void>} Resolves when done (or when nothing was edited).
+ */
+async function handleProfileEdited(event) {
+  if (!event.data) return;
+
+  const before = event.data.before.data() || {};
+  const after = event.data.after.data() || {};
+
+  if (before.isSetup !== true || after.isSetup !== true) return;
+  if (classifyArrival(before, after)) return;
+
+  const edit = detectProfileEdit(before, after, identityOf);
+  if (!edit.edited) return;
+
+  const userName = displayName(after);
+
+  const createdAt = event.time ?
+    Timestamp.fromDate(new Date(event.time)) :
+    Timestamp.now();
+
+  try {
+    // The event ID is the document ID: a retried or duplicate delivery
+    // cannot create a second notification.
+    await getFirestore()
+        .collection(NOTIFICATIONS_COLLECTION)
+        .doc(event.id)
+        .create({
+          eventId: event.id,
+          type: "profile",
+          alertType: AlertType.PROFILE_EDIT,
+          userId: event.params.userId,
+          userName: userName,
+          // Which kinds of details changed, never their values.
+          changedFields: edit.changed,
+          message: profileEditMessage(userName, edit.changed),
+          createdAt: createdAt,
+        });
+  } catch (err) {
+    if (err.code === 6) return; // ALREADY_EXISTS: a retried delivery.
+
+    logger.error("profile edit notification failed", {
+      eventId: event.id,
+      userId: event.params.userId,
+      err: err.message,
+    });
+    throw err;
+  }
+}
+
 exports.notifyVerificationArrival = onDocumentUpdated(
     {...TRIGGER_OPTIONS, document: "users/{userId}"},
     handleUserUpdated,
+);
+
+exports.notifyProfileEdited = onDocumentUpdated(
+    {...TRIGGER_OPTIONS, document: "users/{userId}"},
+    handleProfileEdited,
 );
 
 // Exported for the unit tests and for the scheduled digest (Task 2).
@@ -216,3 +287,4 @@ exports.displayName = displayName;
 exports.classifyArrival = classifyArrival;
 exports.messageFor = messageFor;
 exports.handleUserUpdated = handleUserUpdated;
+exports.handleProfileEdited = handleProfileEdited;

@@ -31,6 +31,10 @@ void showVerificationArrival(
         const Color(0xFFB71C1C),
         Icons.hourglass_bottom,
       ),
+    VerificationAlertType.profileEdit => (
+        const Color(0xFF00695C),
+        Icons.manage_accounts_outlined,
+      ),
   };
 
   ScaffoldMessenger.of(context)

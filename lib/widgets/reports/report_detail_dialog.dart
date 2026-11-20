@@ -38,6 +38,7 @@ import 'responder_selector_dialog.dart';
 import 'responder_tracking_dialog.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
+import '/widgets/common/updated_ago_text.dart';
 import '/widgets/reports/responder_collaboration_sections.dart';
 import '/providers/admin/emergency_service_provider.dart';
 import '/providers/auth_provider.dart';
@@ -535,6 +536,9 @@ class ReportDetailDialog extends ConsumerWidget {
             if (snapshot != null) ...[
               const SizedBox(height: 12),
               _SnapshotNote(snapshot: snapshot),
+            ] else if (report.hasAppUser) ...[
+              const SizedBox(height: 12),
+              const _LiveProfileNote(),
             ],
           ],
         ),
@@ -1968,8 +1972,9 @@ class _FireTypeEditorState extends ConsumerState<_FireTypeEditor> {
 const _notProvided = 'Not provided';
 
 /// One-line reminder under the reporter details that name, contact number and
-/// address are the locked copy taken when the profile was verified, so a later
-/// edit of the live profile does not change this incident.
+/// address are the copy taken when the report was filed. It stays the same
+/// while the incident is open and after it is resolved, so a later edit of the
+/// live profile does not change this report.
 class _SnapshotNote extends StatelessWidget {
   final ReporterSnapshot snapshot;
 
@@ -1977,8 +1982,20 @@ class _SnapshotNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final at = snapshot.verifiedAt;
+    const style = TextStyle(fontSize: 12, height: 1.4, color: AppColors.text2);
+
+    // The profile as the reporter last edited it before filing, when known;
+    // otherwise the moment it was verified.
+    final edited = snapshot.profileUpdatedAt;
+    final at = edited ?? snapshot.verifiedAt;
     final when = at == null ? '' : ' on ${DateFormat.yMMMd().format(at)}';
+
+    final lead = snapshot.isCreationCapture
+        ? 'Details saved from the reporter\'s profile when this report was '
+            'filed (profile last updated$when).'
+        : edited != null
+            ? 'Details saved from the reporter\'s updated profile$when.'
+            : 'Details saved from the verified profile$when.';
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1986,10 +2003,41 @@ class _SnapshotNote extends StatelessWidget {
         const Icon(Icons.lock_outline, size: 14, color: AppColors.text2),
         const SizedBox(width: 6),
         Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$lead Later profile edits do not change this report, '
+                'even after it is resolved.',
+                style: style,
+              ),
+              if (edited != null) UpdatedAgoText(time: edited, style: style),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Shown when an app-user report has no saved copy (it predates snapshots, or
+/// the copy is still being written): the details come from the live profile
+/// and can change, which the reader should know.
+class _LiveProfileNote extends StatelessWidget {
+  const _LiveProfileNote();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.info_outline, size: 14, color: AppColors.text3),
+        SizedBox(width: 6),
+        Expanded(
           child: Text(
-            'Details locked from the verified profile$when. Later profile '
-            'edits do not change this report.',
-            style: const TextStyle(fontSize: 12, height: 1.4, color: AppColors.text2),
+            'No saved copy of the profile exists for this report, so '
+            'these details come from the reporter\'s current profile.',
+            style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.text3),
           ),
         ),
       ],

@@ -6,6 +6,8 @@
  *                 station) and AUDIT LOGS. Can also see every backup.
  *   Dispatcher  : back up / restore REPORTS of their OWN station only
  *                 (reports and responses whose serviceID is theirs).
+ *   Automatic   : daily_backup.js takes one backup per scope every day with
+ *                 takeBackup() below (label "daily"), under the same rules.
  *
  * Why Cloud Functions and not the browser: firestore.rules forbid clients
  * from creating `responses`, from writing response-owned report fields and
@@ -380,7 +382,7 @@ async function* iterate(query) {
  * @param {Object} args.caller The result of resolveCaller().
  * @param {Object} args.scope {scope, serviceID}.
  * @param {string[]} args.parts Any of "reports", "audits".
- * @param {string} args.label "manual" or "pre_restore".
+ * @param {string} args.label "manual", "pre_restore" or "daily".
  * @return {Promise<Object>} The metadata that was stored (with `id`).
  */
 async function takeBackup({db, caller, scope, parts, label}) {
@@ -998,4 +1000,7 @@ exports._internals = {
   inScope,
   applyFile,
   verifyFile,
+  takeBackup,
+  scopeKey,
+  BACKUPS,
 };

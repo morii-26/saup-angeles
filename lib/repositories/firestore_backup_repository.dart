@@ -3,6 +3,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 
 import '/models/backup/backup_audience.dart';
 import '/models/backup/backup_record.dart';
+import '/models/backup/backup_status.dart';
 import 'backup_repository.dart';
 
 class FirestoreBackupRepository implements BackupRepository {
@@ -55,6 +56,17 @@ class FirestoreBackupRepository implements BackupRepository {
 
       return records;
     });
+  }
+
+  @override
+  Stream<BackupStatus> watchStatus(BackupAudience audience) {
+    // A single document read by id: the rule allows it for a Super Admin and
+    // for a dispatcher whose station it is.
+    return _firestore
+        .collection('backup_status')
+        .doc(backupStatusKey(audience))
+        .snapshots()
+        .map((doc) => BackupStatus.fromMap(doc.data()));
   }
 
   @override
