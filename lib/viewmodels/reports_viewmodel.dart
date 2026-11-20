@@ -372,14 +372,13 @@ class ReportViewModel extends Notifier<ReportState> {
     }
   }
 
-  /// Forwards the incident to another service at a chosen station (see
+  /// Forwards the incident to every station in [targets] (see
   /// ReportRepository.forwardReport). Throws on failure, so the dialog can
   /// show why; a FirebaseFunctionsException keeps its `.code`. The live
-  /// streams pick up the new response and the report's secondaryServices.
-  Future<ForwardReportResult> forwardReport({
+  /// streams pick up the new responses and the report's secondaryServices.
+  Future<List<ForwardReportResult>> forwardReport({
     required String reportId,
-    required EmergencyType service,
-    required String agencyId,
+    required List<ForwardTarget> targets,
   }) async {
     final repository = _repository;
 
@@ -390,15 +389,14 @@ class ReportViewModel extends Notifier<ReportState> {
     }
 
     try {
-      final result = await repository.forwardReport(
+      final results = await repository.forwardReport(
         reportId: reportId,
-        service: service,
-        agencyId: agencyId,
+        targets: targets,
       );
 
       state = state.copyWith(errorMessage: null);
 
-      return result;
+      return results;
     } catch (e) {
       state = state.copyWith(errorMessage: 'Failed to forward the report.');
       rethrow;

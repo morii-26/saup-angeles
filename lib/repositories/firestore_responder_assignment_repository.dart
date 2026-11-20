@@ -8,6 +8,7 @@ import '/models/active_assignment.dart';
 import '/models/dispatch_note.dart';
 import '/models/responder_model.dart';
 import '/models/response_model.dart';
+import '/utils/response_ref.dart';
 import 'responder_assignment_repository.dart';
 
 class FirestoreResponderAssignmentRepository
@@ -227,6 +228,19 @@ class FirestoreResponderAssignmentRepository
     });
   }
 
+  /// This station's response on [reportId]: `{reportID}_{type}`, or
+  /// `{reportID}_{type}_{agencyId}` when the station was forwarded to by
+  /// another station of its own department (see resolveStationResponseRef).
+  Future<DocumentReference<Map<String, dynamic>>> _ownResponseRef(
+    String reportId,
+  ) =>
+      resolveStationResponseRef(
+        responses: _responsesCollection,
+        reportId: reportId,
+        department: department,
+        serviceID: agencyId,
+      );
+
   @override
   Future<void> addDispatchNote({
     required String reportId,
@@ -247,8 +261,7 @@ class FirestoreResponderAssignmentRepository
       throw const DispatchNoteException('You are not signed in as a dispatcher.');
     }
 
-    final responseRef =
-        _responsesCollection.doc(ResponseModel.idFor(reportId, department));
+    final responseRef = await _ownResponseRef(reportId);
 
     await _firestore.runTransaction<void>((transaction) async {
       final snap = await transaction.get(responseRef);
@@ -301,7 +314,7 @@ class FirestoreResponderAssignmentRepository
     String? partnerId,
     String? dispatchNote,
     String? fromReportId,
-  }) {
+  }) async {
     final newPartnerId = partnerId?.trim() ?? '';
 
     // Moving a responder off another report (see the interface). Empty = a
@@ -323,13 +336,12 @@ class FirestoreResponderAssignmentRepository
     }
 
     // The station's response id is deterministic: {reportID}_{serviceType},
-    // and a dispatcher's department is their station's type.
-    final responseRef =
-        _responsesCollection.doc(ResponseModel.idFor(reportId, department));
+    // or {reportID}_{serviceType}_{station} for a station forwarded to by
+    // another station of its own department.
+    final responseRef = await _ownResponseRef(reportId);
     final responderRef = _respondersCollection.doc(responderId);
-    final fromResponseRef = fromId.isEmpty
-        ? null
-        : _responsesCollection.doc(ResponseModel.idFor(fromId, department));
+    final fromResponseRef =
+        fromId.isEmpty ? null : await _ownResponseRef(fromId);
 
     // One transaction: either the responder is locked AND the response is
     // accepted with that responder assigned (AND a previous responder is
@@ -714,14 +726,13 @@ class FirestoreResponderAssignmentRepository
     required String reportId,
     required String teamId,
     String? dispatchNote,
-  }) {
+  }) async {
     var noteText = dispatchNote?.trim() ?? '';
     if (noteText.length > DispatchNote.maxLength) {
       noteText = noteText.substring(0, DispatchNote.maxLength);
     }
 
-    final responseRef =
-        _responsesCollection.doc(ResponseModel.idFor(reportId, department));
+    final responseRef = await _ownResponseRef(reportId);
     final teamRef = _firestore.collection('teams').doc(teamId);
 
     // One transaction: the response is updated ONCE with the team's leader as

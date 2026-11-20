@@ -5,6 +5,7 @@ import '/models/report_model.dart';
 import '/models/responder_model.dart';
 import '/providers/responder_assignment_repository_provider.dart';
 import '/state/dashboard_stats.dart';
+import '/utils/report_sorting.dart';
 import '/providers/response_time_provider.dart';
 import '/viewmodels/reports_viewmodel.dart';
 
@@ -54,17 +55,23 @@ final dashboardStatsProvider = Provider.autoDispose<DashboardStats>((ref) {
   );
 });
 
-/// The newest [dashboardIncidentLimit] unresolved reports. Independent of
-/// the Live Incidents tab's filters, so filtering there never changes the
+/// The top [dashboardIncidentLimit] unresolved reports, in the same order as
+/// the Live Incidents table: Critical, High, Medium, Low, and the newest
+/// first within a priority (see sortByPriorityThenNewest). Independent of the
+/// Live Incidents tab's filters, so filtering there never changes the
 /// dashboard.
+///
+/// Sorted BEFORE the limit is applied, and recomputed on every report-stream
+/// update: a newly reported Critical incident slots in above the High ones at
+/// once (pushing the lowest-priority row off the list), and a newer Low report
+/// can never sit above an older Critical one.
 final latestActiveIncidentsProvider =
     Provider.autoDispose<List<ReportModel>>((ref) {
   final reports = ref.watch(reportProvider.select((s) => s.reports));
 
-  final active = reports
-      .where((r) => r.status != ReportStatus.resolved)
-      .toList()
-    ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  final active = sortByPriorityThenNewest(
+    reports.where((r) => r.status != ReportStatus.resolved),
+  );
 
   return active.take(dashboardIncidentLimit).toList();
 });

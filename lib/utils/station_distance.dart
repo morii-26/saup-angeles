@@ -42,14 +42,20 @@ class StationCandidate {
 /// never suggested.
 ///
 /// The first element is the suggested one when it [StationCandidate.hasDistance].
+///
+/// Stations whose id is in [excludeIds] are left out: the forwarding
+/// dispatcher's own station, and any station already on the incident.
 List<StationCandidate> rankStationsByDistance({
   required GeoPoint origin,
   required Iterable<EmergencyServiceModel> stations,
   required EmergencyType type,
+  Set<String> excludeIds = const {},
 }) {
   final candidates = <StationCandidate>[
     for (final station in stations)
-      if (station.type == type && station.isActive)
+      if (station.type == type &&
+          station.isActive &&
+          !excludeIds.contains(station.id))
         StationCandidate(
           station: station,
           distanceMeters: station.location == null

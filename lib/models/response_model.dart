@@ -181,6 +181,12 @@ class ResponseModel {
   /// Document ID of a report's response for one service.
   static String idFor(String reportID, EmergencyType type) => '${reportID}_${type.name}';
 
+  /// Document ID of the response of a FURTHER station of the same service
+  /// (a same-department forward). The plain [idFor] id belongs to the first
+  /// station of that service on the report.
+  static String idForStation(String reportID, EmergencyType type, String serviceID) =>
+      '${idFor(reportID, type)}_$serviceID';
+
   /// The responder's notes as a timeline (oldest first), skipping any entry
   /// without text.
   List<ResponderNote> get notes => ResponderNote.parseAll(responderNotes);

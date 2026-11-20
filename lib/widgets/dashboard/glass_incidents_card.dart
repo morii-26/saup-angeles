@@ -17,7 +17,7 @@ import '/widgets/glass/glass_pieces.dart';
 /// The "Active Incidents" glass table of the dashboard home tab: Reporter &
 /// Code, Location & Overview, Assigned Unit, Priority and Action.
 ///
-/// Presentational: the caller passes the rows ([reports], newest first, already
+/// Presentational: the caller passes the rows ([reports], in priority order, already
 /// limited) and what the buttons do. [onDispatch] is optional; when null the
 /// Action column only has View (the home tab is view-only, see
 /// DashboardHomeView).
@@ -37,7 +37,7 @@ class GlassIncidentsCard extends StatefulWidget {
   final String title;
   final List<ReportModel> reports;
 
-  /// All unresolved reports (the pill); [reports] may be just the newest few.
+  /// All unresolved reports (the pill); [reports] may be just the top few.
   final int totalActive;
   final bool isLoading;
   final String? errorMessage;

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/enum/emergency_type.dart';
+import '/models/forward_report_result.dart';
 import '/models/report_model.dart';
 import '/providers/admin/emergency_service_provider.dart';
 import '/providers/auth_provider.dart';
@@ -25,10 +26,14 @@ Future<void> showForwardReportDialog(BuildContext context, ReportModel report) {
   );
 }
 
-/// Lets the primary service's dispatcher add another service to a live
-/// incident: pick the department, then the station. Stations of that
-/// department are ranked by distance from the incident and the nearest one is
-/// pinned at the top as the suggestion (and pre-selected).
+/// Lets a dispatcher bring more responders into a live incident: tick the
+/// departments (as many as needed, e.g. Medical AND Police at once), then pick
+/// a station for each. Ticking the dispatcher's OWN department asks other
+/// stations of it for help (several can be picked); every other department
+/// takes one station and is added to the incident (primary service only).
+/// Stations are ranked by distance from the incident and the nearest one is
+/// pinned at the top as the suggestion (and pre-selected). Everything goes to
+/// the `forwardReport` Cloud Function in ONE call: all or nothing.
 class ForwardReportDialog extends ConsumerStatefulWidget {
   final ReportModel report;
 
@@ -39,20 +44,37 @@ class ForwardReportDialog extends ConsumerStatefulWidget {
       _ForwardReportDialogState();
 }
 
-class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
-  EmergencyType? _service;
+/// The stations of one service, nearest first, with the suggestion and the
+/// ones currently chosen.
+typedef _StationInfo = ({
+  List<StationCandidate> ranked,
+  String? suggestedId,
+  List<StationCandidate> chosen,
+});
 
-  /// The station the dispatcher clicked. Null = follow the suggestion.
-  String? _agencyId;
+class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
+  /// The departments ticked in step 1.
+  final Set<EmergencyType> _services = {};
+
+  /// The stations the dispatcher ticked, per department. A department with
+  /// no entry follows the suggestion.
+  final Map<EmergencyType, Set<String>> _agencyIds = {};
 
   bool _submitting = false;
   String? _error;
 
   ReportModel get report => widget.report;
 
-  Future<void> _submit(String agencyId, String agencyName) async {
-    final service = _service;
-    if (service == null || _submitting) return;
+  /// Stations that must not be offered: the dispatcher's own, and any that
+  /// already has a response on this incident.
+  Set<String> _excludedStations(String ownStationId) => {
+        if (ownStationId.isNotEmpty) ownStationId,
+        for (final entry in report.serviceStatusEntries)
+          if (entry.serviceID.isNotEmpty) entry.serviceID,
+      };
+
+  Future<void> _submit(List<(EmergencyType, StationCandidate)> chosen) async {
+    if (chosen.isEmpty || _submitting) return;
 
     setState(() {
       _submitting = true;
@@ -65,16 +87,18 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
     try {
       await ref.read(reportProvider.notifier).forwardReport(
             reportId: report.reportID,
-            service: service,
-            agencyId: agencyId,
+            targets: [
+              for (final (service, candidate) in chosen)
+                ForwardTarget(service: service, agencyId: candidate.station.id),
+            ],
           );
 
       navigator.pop();
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            'Report ${report.referenceNumber} was forwarded to $agencyName '
-            '(${service.label}).',
+            'Report ${report.referenceNumber} was forwarded to '
+            '${chosen.map((c) => '${c.$2.station.name} (${c.$1.label})').join(', ')}.',
           ),
         ),
       );
@@ -84,7 +108,7 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
       setState(() {
         _submitting = false;
         _error = switch (e.code) {
-          'already-exists' => e.message ?? 'That service is already part of this report.',
+          'already-exists' => e.message ?? 'That station is already part of this report.',
           'permission-denied' =>
             e.message ?? 'Only the main service on this report can forward it.',
           'failed-precondition' =>
@@ -105,12 +129,8 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
   }
 
   /// Stations of [service] nearest-first, the suggested one (nearest with a
-  /// known location) and the one currently chosen. Null while loading.
-  ({
-    List<StationCandidate> ranked,
-    String? suggestedId,
-    StationCandidate? chosen,
-  })? _stationsFor(EmergencyType service) {
+  /// known location) and the ones currently chosen. Null while loading.
+  _StationInfo? _stationsFor(EmergencyType service, Set<String> excluded) {
     final all = ref.watch(emergencyServicesProvider).value;
 
     if (all == null) return null;
@@ -119,6 +139,7 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
       origin: report.location,
       stations: all,
       type: service,
+      excludeIds: excluded,
     );
 
     // The nearest station is the suggestion, and the default choice.
@@ -126,35 +147,101 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
     final suggestedId = ranked.isNotEmpty && ranked.first.hasDistance
         ? ranked.first.station.id
         : null;
-    final chosenId = _agencyId ?? suggestedId;
+    final chosenIds =
+        _agencyIds[service] ?? {if (suggestedId != null) suggestedId};
 
     return (
       ranked: ranked,
       suggestedId: suggestedId,
-      chosen: ranked.where((c) => c.station.id == chosenId).firstOrNull,
+      chosen: [for (final c in ranked) if (chosenIds.contains(c.station.id)) c],
     );
+  }
+
+  /// Ticks or unticks a department in step 1.
+  void _toggleService(EmergencyType type) {
+    setState(() {
+      _error = null;
+
+      if (!_services.remove(type)) {
+        _services.add(type);
+      }
+
+      // A department that was unticked starts from the suggestion again.
+      _agencyIds.remove(type);
+    });
+  }
+
+  /// Picks [id] for [service]. Several stations can be ticked for the
+  /// dispatcher's own department; any other department takes exactly one (a
+  /// service is added to an incident once).
+  void _toggleStation(
+    EmergencyType service,
+    String id, {
+    required bool multi,
+    required Set<String> current,
+  }) {
+    setState(() {
+      _error = null;
+
+      if (!multi) {
+        _agencyIds[service] = {id};
+        return;
+      }
+
+      final next = {...current};
+      if (!next.remove(id)) next.add(id);
+      _agencyIds[service] = next;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    // The forwarding service: the dispatcher's own department.
+    // The forwarding service: the dispatcher's own department and station.
     final ownService = ref.watch(
       currentDispatcherProvider.select((d) => d?.department),
     );
+    final ownStationId = ref.watch(
+      currentDispatcherProvider.select((d) => d?.assignedAgencyID ?? ''),
+    );
 
-    final targets = [
+    // Only the incident's primary service can add OTHER departments. A
+    // station that is plainly a secondary one (its department is not the
+    // incident's) can only ask stations of its own department for help.
+    final own = report.response;
+    final canAddDepartments = own == null ||
+        own.isPrimary ||
+        ownService == report.emergencyType;
+
+    final excluded = _excludedStations(ownStationId);
+
+    final selectedServices = [
       for (final type in EmergencyType.values)
-        if (type != ownService) type,
+        if (_services.contains(type)) type,
+    ];
+    final infos = {
+      for (final type in selectedServices) type: _stationsFor(type, excluded),
+    };
+
+    // Every ticked department needs at least one station.
+    final ready = selectedServices.isNotEmpty &&
+        selectedServices.every((t) => (infos[t]?.chosen ?? const []).isNotEmpty);
+
+    final chosen = [
+      for (final type in selectedServices)
+        for (final c in infos[type]?.chosen ?? const <StationCandidate>[])
+          (type, c),
     ];
 
-    final selected = _service;
-    final stationInfo = selected == null ? null : _stationsFor(selected);
-    final chosen = stationInfo?.chosen;
+    final submitLabel = !ready
+        ? 'Forward Report'
+        : chosen.length == 1
+            ? 'Forward to ${chosen.first.$2.station.name}'
+            : 'Forward to ${chosen.length} stations';
 
     return AppDialogShell(
       title: 'Forward to Another Department',
-      subtitle: 'Bring another service into this incident, for example the '
-          'police or the fire station.',
+      subtitle: 'Bring one or more services into this incident, or ask '
+          'another station of your own department for help.',
       referenceNumber: report.referenceNumber,
       icon: Icons.forward_to_inbox_outlined,
       iconColor: AppColors.active,
@@ -166,56 +253,114 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
         ),
         DialogButton(
-          label: chosen == null
-              ? 'Forward Report'
-              : 'Forward to ${chosen.station.name}',
+          label: submitLabel,
           busyLabel: 'Forwarding…',
           icon: Icons.forward_to_inbox_outlined,
           busy: _submitting,
-          onPressed: chosen == null
-              ? null
-              : () => _submit(chosen.station.id, chosen.station.name),
+          onPressed: ready ? () => _submit(chosen) : null,
         ),
       ],
       child: DialogSections(
         children: [
           DialogSection(
-            title: 'Step 1: Which department should help?',
+            title: 'Step 1: Which departments should help?',
+            description: 'Select as many as you need, for example both '
+                'Medical and Police.',
             child: Wrap(
               spacing: 10,
               runSpacing: 10,
               children: [
-                for (final type in targets)
-                  _DepartmentChoice(
-                    type: type,
-                    selected: selected == type,
-                    // Already on the report (as a secondary, or forwarded
-                    // before): can't be added twice.
-                    involved: report.involvedServices.contains(type),
-                    onTap: _submitting
-                        ? null
-                        : () => setState(() {
-                              _service = type;
-                              _agencyId = null;
-                              _error = null;
-                            }),
-                  ),
+                for (final type in EmergencyType.values)
+                  if (type == ownService || canAddDepartments)
+                    _DepartmentChoice(
+                      type: type,
+                      // Your own department: another station of it.
+                      sameDepartment: type == ownService,
+                      selected: _services.contains(type),
+                      // Already on the report (as a secondary, or forwarded
+                      // before): can't be added twice. Your own department
+                      // is always open, since other stations of it may be
+                      // free.
+                      involved: type != ownService &&
+                          report.involvedServices.contains(type),
+                      onTap: _submitting ? null : () => _toggleService(type),
+                    ),
               ],
             ),
           ),
           DialogSection(
-            title: 'Step 2: Which station should receive it?',
-            description: selected == null
+            title: selectedServices.length > 1
+                ? 'Step 2: Which station should receive it, for each?'
+                : 'Step 2: Which station should receive it?',
+            description: selectedServices.isEmpty
                 ? null
                 : 'Stations are listed from nearest to farthest from the '
                     'incident.',
-            child: selected == null
+            child: selectedServices.isEmpty
                 ? const Text(
-                    'Choose a department above to see its stations.',
+                    'Choose at least one department above to see its '
+                    'stations.',
                     style: TextStyle(fontSize: 14, color: AppColors.text2),
                   )
-                : _buildStations(selected, stationInfo),
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final type in selectedServices)
+                        _buildServiceBlock(
+                          type,
+                          infos[type],
+                          multi: type == ownService,
+                          showHeader: selectedServices.length > 1 ||
+                              type == ownService,
+                        ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 4),
+                        DialogCallout(
+                          tone: DialogTone.danger,
+                          message: _error!,
+                        ),
+                      ],
+                    ],
+                  ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// One ticked department: a heading and its stations to choose from.
+  Widget _buildServiceBlock(
+    EmergencyType service,
+    _StationInfo? info, {
+    required bool multi,
+    required bool showHeader,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (showHeader)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(service.icon, size: 16, color: service.color),
+                  const SizedBox(width: 8),
+                  Text(
+                    multi
+                        ? 'Other ${service.label} stations (select one or more)'
+                        : '${service.label} station',
+                    style: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.text1,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          _buildStations(service, info, multi: multi),
         ],
       ),
     );
@@ -223,12 +368,9 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
 
   Widget _buildStations(
     EmergencyType service,
-    ({
-      List<StationCandidate> ranked,
-      String? suggestedId,
-      StationCandidate? chosen,
-    })? info,
-  ) {
+    _StationInfo? info, {
+    required bool multi,
+  }) {
     final stations = ref.watch(emergencyServicesProvider);
 
     if (stations.hasError && info == null) {
@@ -249,12 +391,17 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
     if (info.ranked.isEmpty) {
       return DialogCallout(
         tone: DialogTone.warning,
-        message: 'There is no active ${service.label.toLowerCase()} station '
-            'to forward to. Please ask a Super Admin to add or activate one.',
+        message: multi
+            ? 'There is no other active ${service.label.toLowerCase()} '
+                'station to forward to. Every other one is already on this '
+                'report, or none has been added yet.'
+            : 'There is no active ${service.label.toLowerCase()} station '
+                'to forward to. Please ask a Super Admin to add or activate '
+                'one, or untick this department.',
       );
     }
 
-    final chosenId = info.chosen?.station.id;
+    final chosenIds = {for (final c in info.chosen) c.station.id};
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -263,18 +410,17 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
           _StationTile(
             candidate: c,
             isSuggested: c.station.id == info.suggestedId,
-            selected: c.station.id == chosenId,
+            selected: chosenIds.contains(c.station.id),
+            multi: multi,
             onTap: _submitting
                 ? null
-                : () => setState(() {
-                      _agencyId = c.station.id;
-                      _error = null;
-                    }),
+                : () => _toggleStation(
+                      service,
+                      c.station.id,
+                      multi: multi,
+                      current: chosenIds,
+                    ),
           ),
-        if (_error != null) ...[
-          const SizedBox(height: 4),
-          DialogCallout(tone: DialogTone.danger, message: _error!),
-        ],
       ],
     );
   }
@@ -284,32 +430,42 @@ class _DepartmentChoice extends StatelessWidget {
   final EmergencyType type;
   final bool selected;
   final bool involved;
+
+  /// The dispatcher's own department: forwards to another of its stations.
+  final bool sameDepartment;
   final VoidCallback? onTap;
 
   const _DepartmentChoice({
     required this.type,
     required this.selected,
     required this.involved,
+    this.sameDepartment = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    // A FilterChip, not a ChoiceChip: several departments can be ticked.
     return Tooltip(
       message: involved ? '${type.label} is already part of this report.' : '',
-      child: ChoiceChip(
+      child: FilterChip(
         avatar: Icon(
           type.icon,
           size: 16,
           color: involved ? AppColors.text3 : type.color,
         ),
         label: Text(
-          involved ? '${type.label} (already on this report)' : type.label,
+          involved
+              ? '${type.label} (already on this report)'
+              : sameDepartment
+                  ? 'Another ${type.label} station'
+                  : type.label,
         ),
         selected: selected,
         onSelected: involved || onTap == null ? null : (_) => onTap!(),
         selectedColor: AppColors.activeBg,
-        showCheckmark: false,
+        showCheckmark: true,
+        checkmarkColor: AppColors.active,
         side: BorderSide(
           color: selected ? AppColors.active : AppColors.border,
         ),
@@ -322,12 +478,16 @@ class _StationTile extends StatelessWidget {
   final StationCandidate candidate;
   final bool isSuggested;
   final bool selected;
+
+  /// Several stations can be ticked (checkbox) instead of one (radio).
+  final bool multi;
   final VoidCallback? onTap;
 
   const _StationTile({
     required this.candidate,
     required this.isSuggested,
     required this.selected,
+    this.multi = false,
     required this.onTap,
   });
 
@@ -363,9 +523,13 @@ class _StationTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Icon(
-                selected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
+                multi
+                    ? (selected
+                        ? Icons.check_box
+                        : Icons.check_box_outline_blank)
+                    : (selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked),
                 size: 18,
                 color: selected ? AppColors.active : AppColors.text3,
               ),

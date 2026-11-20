@@ -83,19 +83,26 @@ abstract class ReportRepository {
   /// station involved sees the correction.
   Future<void> updateReportFireType(String reportId, FireTypeEnum fireType);
 
-  /// Forwards the incident to another [service] at the station [agencyId],
-  /// through the `forwardReport` Cloud Function: it creates
-  /// `responses/{reportId}_{service}` routed to that station, adds the
-  /// service to the report's `secondaryServices`, and writes an audit entry.
-  /// Only the primary service's dispatcher may call it.
+  /// Forwards the incident to every station in [targets], through the
+  /// `forwardReport` Cloud Function. Each target is a (service, station) pair:
+  ///
+  ///  * another DEPARTMENT: `responses/{reportId}_{service}` routed to that
+  ///    station, and the service is added to the report's
+  ///    `secondaryServices` (only the primary service's dispatcher may);
+  ///  * another STATION of the dispatcher's own department:
+  ///    `responses/{reportId}_{service}_{stationId}` (any station with an open
+  ///    response may).
+  ///
+  /// All responses (plus one audit entry per target) commit in one
+  /// transaction: all or nothing, and an existing response is never
+  /// overwritten.
   ///
   /// Not a client write on purpose: firestore.rules allow no client create on
   /// `responses`. FirebaseFunctionsException propagates unchanged so the View
   /// can switch on `.code` (already-exists, permission-denied, ...).
-  Future<ForwardReportResult> forwardReport({
+  Future<List<ForwardReportResult>> forwardReport({
     required String reportId,
-    required EmergencyType service,
-    required String agencyId,
+    required List<ForwardTarget> targets,
   });
 
   /// Creates a new report and returns its document ID.

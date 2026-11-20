@@ -11,10 +11,15 @@
  * onto the report document, which every involved dispatcher can already read
  * (and the dashboard already streams):
  *
- *   reports/{reportID}.serviceStatuses.{serviceType} = {
+ *   reports/{reportID}.serviceStatuses.{key} = {
  *     serviceType, status, isPrimary, serviceID, routingStatus,
  *     assignedResponderName, assignedPartnerName, updatedAt
  *   }
+ *
+ * {key} is the service type for the first station of a service
+ * (`responses/{reportID}_{serviceType}`). A further station of the SAME
+ * service (a same-department forward, `responses/{reportID}_{type}_{agency}`)
+ * gets `{serviceType}_{agencyId}`, so it never overwrites the first one.
  *
  * Notes, attachments, ETA and responder ids are never copied. Clients cannot
  * write `serviceStatuses` (see responseOwnedReportFields in firestore.rules).
@@ -53,6 +58,24 @@ function serviceTypeOf(responseId, data) {
 
   const cut = responseId.lastIndexOf("_");
   return cut === -1 ? "" : responseId.substring(cut + 1);
+}
+
+/**
+ * The key of a response's entry in `serviceStatuses`: the bare service type
+ * for the plain `{reportID}_{type}` response, else `{type}_{serviceID}` (with
+ * anything Firestore would read as a field-path separator replaced).
+ * @param {string} responseId The response document id.
+ * @param {Object} data The response document data.
+ * @param {string} reportId The report id.
+ * @param {string} type The response's service type.
+ * @return {string} The map key.
+ */
+function statusKeyOf(responseId, data, reportId, type) {
+  if (responseId === `${reportId}_${type}`) return type;
+
+  const station = clean(data && data.serviceID) || responseId;
+
+  return `${type}_${station.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 }
 
 /**
@@ -102,7 +125,8 @@ exports.syncServiceStatuses = onDocumentWritten(
       const type = serviceTypeOf(responseId, data);
       if (reportId === "" || type === "") return;
 
-      const path = `${SERVICE_STATUSES_FIELD}.${type}`;
+      const path = `${SERVICE_STATUSES_FIELD}.` +
+        statusKeyOf(responseId, data, reportId, type);
       let change;
 
       if (!after) {
@@ -136,4 +160,5 @@ exports.syncServiceStatuses = onDocumentWritten(
 
 exports.SERVICE_STATUSES_FIELD = SERVICE_STATUSES_FIELD;
 exports.summarise = summarise;
+exports.statusKeyOf = statusKeyOf;
 exports.sameSummary = sameSummary;

@@ -282,14 +282,12 @@ class ReportDetailDialog extends ConsumerWidget {
 
     final canTrack = allowTrackResponder && report.isResponderTrackable;
 
-    // Forward Report: only the PRIMARY service's dispatcher, while their own
-    // response is still open. Offered even when no secondary service exists
-    // yet, since that is exactly when one is usually missing. (The Cloud
-    // Function enforces the same rules.)
-    final canForward = allowDispatch &&
-        response != null &&
-        response.isOpen &&
-        response.serviceType == report.emergencyType;
+    // Forward Report: any station whose own response is still open. The
+    // primary service's station can add other departments; every station can
+    // ask another station of its OWN department for help. Offered even when
+    // no secondary service exists yet, since that is exactly when one is
+    // usually missing. (The Cloud Function enforces the same rules.)
+    final canForward = allowDispatch && response != null && response.isOpen;
 
     // PDF export is offered for RESOLVED reports only. The dialog watches the
     // live report, so the button also disappears if the report is reopened.
@@ -1687,17 +1685,25 @@ class _ServicesRow extends StatelessWidget {
               color: AppColors.text2,
             ),
           ),
-          for (final entry in entries) _serviceChip(entry),
+          for (final entry in entries) _serviceChip(entry, entries),
         ],
       ),
     );
   }
 
-  Widget _serviceChip(ServiceStatusSummary entry) {
+  Widget _serviceChip(
+    ServiceStatusSummary entry,
+    List<ServiceStatusSummary> all,
+  ) {
     final status = entry.status;
     final label = StringBuffer(_humanize(entry.serviceType.name));
 
-    if (entry.isPrimary) label.write(' (main service)');
+    if (entry.isPrimary) {
+      label.write(' (main service)');
+    } else if (all.where((e) => e.serviceType == entry.serviceType).length > 1) {
+      // Another station of the same service: tell the two chips apart.
+      label.write(' (additional station)');
+    }
     if (status != null) label.write(' · ${serviceStatusLabel(status)}');
     if (entry.isOwn && entry.isUnrouted) {
       label.write(' · waiting to be assigned to a station');

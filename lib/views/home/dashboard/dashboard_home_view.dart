@@ -223,7 +223,8 @@ class _DashboardHomeViewState extends ConsumerState<DashboardHomeView> {
 
   // ─── Active incidents (view-only) ───────────────────────────────────────
 
-  /// The newest few unresolved incidents, with no pagination. View opens the
+  /// The top few unresolved incidents by priority (Critical first, then
+  /// newest), with no pagination. View opens the
   /// read-only detail dialog (no Dispatch, no priority editing), exactly like
   /// before; pass `onDispatch` to give each unassigned row a Dispatch button.
   Widget _buildIncidents() {

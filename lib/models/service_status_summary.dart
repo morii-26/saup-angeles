@@ -118,12 +118,13 @@ class ServiceStatusSummary {
     ];
   }
 
-  /// The list the dialog shows: one entry per service on the incident
-  /// (primary first, then the secondary ones in order).
+  /// The list the dialog shows: one entry per STATION on the incident, grouped
+  /// by service (primary service first, then the secondary ones in order; the
+  /// primary station before any further station of the same service):
   ///
   ///  * [published] are the summaries from the report document;
   ///  * [own] (the dispatcher's live response) replaces the published entry
-  ///    for its own service, so a change shows at once;
+  ///    of its own station, so a change shows at once;
   ///  * a service with no entry yet becomes [ServiceStatusSummary.unknown].
   static List<ServiceStatusSummary> merge({
     required EmergencyType primary,
@@ -131,25 +132,57 @@ class ServiceStatusSummary {
     required List<ServiceStatusSummary> published,
     ResponseModel? own,
   }) {
-    final byType = <EmergencyType, ServiceStatusSummary>{
-      for (final s in published) s.serviceType: s,
-    };
+    final entries = <ServiceStatusSummary>[...published];
 
     if (own != null) {
-      byType[own.serviceType] =
-          ServiceStatusSummary.fromResponse(own, isOwn: true);
+      final live = ServiceStatusSummary.fromResponse(own, isOwn: true);
+
+      // Same station first; failing that, a published entry of the same
+      // service that never recorded a station (older responses).
+      var at = entries.indexWhere(
+        (s) => s.serviceType == own.serviceType && s.serviceID == own.serviceID,
+      );
+
+      if (at < 0) {
+        at = entries.indexWhere(
+          (s) => s.serviceType == own.serviceType && s.serviceID.isEmpty,
+        );
+      }
+
+      if (at >= 0) {
+        entries[at] = live;
+      } else {
+        entries.add(live);
+      }
     }
 
     final order = <EmergencyType>[primary];
 
-    for (final type in [...secondary, ...byType.keys]) {
+    for (final type in [...secondary, ...entries.map((s) => s.serviceType)]) {
       if (!order.contains(type)) order.add(type);
     }
 
     return [
-      for (final type in order)
-        byType[type] ??
-            ServiceStatusSummary.unknown(type, isPrimary: type == primary),
+      for (final type in order) ..._entriesOf(type, entries, primary),
+    ];
+  }
+
+  /// The entries of one service: the primary station's first, then the rest;
+  /// [ServiceStatusSummary.unknown] when the service has none yet.
+  static List<ServiceStatusSummary> _entriesOf(
+    EmergencyType type,
+    List<ServiceStatusSummary> entries,
+    EmergencyType primary,
+  ) {
+    final ofType = entries.where((s) => s.serviceType == type).toList();
+
+    if (ofType.isEmpty) {
+      return [ServiceStatusSummary.unknown(type, isPrimary: type == primary)];
+    }
+
+    return [
+      ...ofType.where((s) => s.isPrimary),
+      ...ofType.where((s) => !s.isPrimary),
     ];
   }
 }

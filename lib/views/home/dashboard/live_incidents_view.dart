@@ -95,7 +95,6 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
                 showResponderTrackingDialog(context, report.reportID),
             selectedReportId: selectedReportId,
             showProximity: true,
-            headerAction: const _DensityLegend(),
             onPrevious: pagination.previous,
             onNext: pagination.next,
           ),
@@ -456,49 +455,6 @@ class _SectionCard extends StatelessWidget {
     return Container(
       decoration: panelDecoration(context, radius: 12),
       child: child,
-    );
-  }
-}
-
-// ─── Density legend ────────────────────────────────────────────────────────
-
-/// Explains the row colours: how many reports are within 100 m of each other.
-class _DensityLegend extends StatelessWidget {
-  const _DensityLegend();
-
-  @override
-  Widget build(BuildContext context) {
-    Widget swatch(Color color, String label) => Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(fontSize: 12, color: AppColors.text2),
-            ),
-          ],
-        );
-
-    return Wrap(
-      spacing: 16,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        const Text(
-          'Reports within 100 m:',
-          style: TextStyle(fontSize: 12, color: AppColors.text3),
-        ),
-        swatch(AppColors.warning, '3 to 5'),
-        swatch(AppColors.urgent, 'More than 5 (pulsing)'),
-      ],
     );
   }
 }

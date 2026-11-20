@@ -5,6 +5,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 
 import '/models/forward_report_result.dart';
+import '/utils/response_ref.dart';
 import '/models/prank_flag_result.dart';
 import '/models/report_model.dart';
 import '/models/response_model.dart';
@@ -54,6 +55,21 @@ class FirestoreReportRepository implements ReportRepository {
   /// required by firestore.rules (it is how the query is proven readable).
   Query<Map<String, dynamic>> get _stationResponses =>
       _responsesCollection.where('serviceID', isEqualTo: serviceID);
+
+  /// This station's response on [reportId]: `{reportID}_{type}`, or
+  /// `{reportID}_{type}_{serviceID}` when the station was forwarded to by
+  /// another station of its own department (see resolveStationResponseRef).
+  Future<DocumentReference<Map<String, dynamic>>> _ownResponseRef(
+    String reportId, {
+    ResponseReader? read,
+  }) =>
+      resolveStationResponseRef(
+        responses: _responsesCollection,
+        reportId: reportId,
+        department: department,
+        serviceID: serviceID,
+        read: read,
+      );
 
   /// The station's responders, to look names up by a response's `assignedTo`
   /// (responses don't store a name). Equality filter on the dual-written
@@ -260,10 +276,9 @@ class FirestoreReportRepository implements ReportRepository {
 
     final report = ReportModel.fromMap(doc.data()!, doc.id);
 
-    // The response id is deterministic, so no query is needed.
-    final responseDoc = await _responsesCollection
-        .doc(ResponseModel.idFor(reportId, department))
-        .get();
+    // The response id is deterministic (see resolveStationResponseRef), so
+    // no query is needed.
+    final responseDoc = await (await _ownResponseRef(reportId)).get();
 
     if (responseDoc.exists && responseDoc.data() != null) {
       final response = ResponseModel.tryFromMap(responseDoc.id, responseDoc.data()!);
@@ -300,8 +315,13 @@ class FirestoreReportRepository implements ReportRepository {
   Future<bool> acceptReport(String reportId) {
     // This station's response, not the report: a report's status is derived
     // by a Cloud Function and clients can't write it.
-    final docRef = _responsesCollection.doc(ResponseModel.idFor(reportId, department));
+    return _ownResponseRef(reportId).then((docRef) => _acceptResponse(docRef, reportId));
+  }
 
+  Future<bool> _acceptResponse(
+    DocumentReference<Map<String, dynamic>> docRef,
+    String reportId,
+  ) {
     // Transaction: only write if the response is still pending, so two
     // dispatchers can't both "win". Writes just status and acceptedAt.
     return _firestore.runTransaction<bool>((transaction) async {
@@ -348,7 +368,7 @@ class FirestoreReportRepository implements ReportRepository {
   /// routed to this station. Throws StateError otherwise.
   Future<(DocumentReference<Map<String, dynamic>>, Map<String, dynamic>)>
       _readOwnResponse(Transaction transaction, String reportId) async {
-    final ref = _responsesCollection.doc(ResponseModel.idFor(reportId, department));
+    final ref = await _ownResponseRef(reportId, read: transaction.get);
     final snapshot = await transaction.get(ref);
     final data = snapshot.data();
 
@@ -516,7 +536,7 @@ class FirestoreReportRepository implements ReportRepository {
             lockedTo != reportId;
 
         if (busy) {
-          final otherRef = _responsesCollection.doc(ResponseModel.idFor(lockedTo, department));
+          final otherRef = await _ownResponseRef(lockedTo, read: transaction.get);
           final other = await transaction.get(otherRef);
 
           busy = other.exists && other.data()?['status'] != ReportStatus.resolved.name;
@@ -607,20 +627,18 @@ class FirestoreReportRepository implements ReportRepository {
   }
 
   @override
-  Future<ForwardReportResult> forwardReport({
+  Future<List<ForwardReportResult>> forwardReport({
     required String reportId,
-    required EmergencyType service,
-    required String agencyId,
+    required List<ForwardTarget> targets,
   }) async {
     // FirebaseFunctionsException is deliberately not wrapped: the dialog
     // switches on its `.code`.
     final result = await _functions.httpsCallable('forwardReport').call({
       'reportId': reportId,
-      'serviceType': service.name,
-      'agencyId': agencyId,
+      'targets': [for (final t in targets) t.toMap()],
     });
 
-    return ForwardReportResult.fromMap(
+    return ForwardReportResult.listFromMap(
       Map<String, dynamic>.from(result.data as Map),
     );
   }

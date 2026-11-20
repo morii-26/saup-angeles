@@ -113,12 +113,22 @@ service cloud.firestore {
     // [responses] A dispatcher may read a report if THEIR station has a
     // response on it (this is how secondary services see the report, since
     // reports.serviceID only holds the primary station).
+    //
+    // A station's response id is `{reportID}_{type}` (the first station of that
+    // service on the incident) OR `{reportID}_{type}_{stationID}` (a further
+    // station of the same service, from a same-department forward), so both
+    // are checked. Either way the document's own serviceID must be this
+    // station's, so one station can't open the report through another's.
     function dispatcherHasResponse(reportId) {
       let station = dispatcherServiceID();
       let type = get(/databases/$(database)/documents/emergencyServices/$(station))
         .data.get('type', '');
       let p = /databases/$(database)/documents/responses/$(reportId + '_' + type);
-      return station != '' && exists(p) && get(p).data.get('serviceID', '') == station;
+      let q = /databases/$(database)/documents/responses/$(reportId + '_' + type + '_' + station);
+      return station != '' && (
+           (exists(p) && get(p).data.get('serviceID', '') == station)
+        || (exists(q) && get(q).data.get('serviceID', '') == station)
+      );
     }
 
     // Written only by Cloud Functions (the Admin SDK bypasses rules).
@@ -220,16 +230,23 @@ service cloud.firestore {
     // responder, who is the team leader, plus the whole team, written by the
     // onResponseAssigned Cloud Function). Before, team members could not read
     // the report behind their own active case.
+    function responseIncludesMe(d) {
+      return d.get('assignedTo', '') == request.auth.uid
+        // [vehicle co-dispatch] sent with the primary as vehicle crew.
+        || request.auth.uid in d.get('coResponderIDs', [])
+        // [teams] member of the assigned team.
+        || request.auth.uid in d.get('participantIDs', []);
+    }
+
+    // The response is `{reportID}_{type}` or, for a station forwarded to by
+    // another station of its own department, `{reportID}_{type}_{stationID}`.
     function myResponseExists(reportId) {
       let r = get(/databases/$(database)/documents/responders/$(request.auth.uid)).data;
-      let p = /databases/$(database)/documents/responses/$(reportId + '_' + r.get('department', ''));
-      return exists(p) && (
-           get(p).data.get('assignedTo', '') == request.auth.uid
-        // [vehicle co-dispatch] sent with the primary as vehicle crew.
-        || request.auth.uid in get(p).data.get('coResponderIDs', [])
-        // [teams] member of the assigned team.
-        || request.auth.uid in get(p).data.get('participantIDs', [])
-      );
+      let base = reportId + '_' + r.get('department', '');
+      let p = /databases/$(database)/documents/responses/$(base);
+      let q = /databases/$(database)/documents/responses/$(base + '_' + r.get('assignedAgencyID', ''));
+      return (exists(p) && responseIncludesMe(get(p).data))
+          || (exists(q) && responseIncludesMe(get(q).data));
     }
 
     // NEW [teams]: on a response being read or updated (`resource`).
