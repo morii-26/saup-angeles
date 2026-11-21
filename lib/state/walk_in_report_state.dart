@@ -77,7 +77,8 @@ class WalkInReportState {
   ReportPriorityEnum get priority =>
       priorityOverride ?? walkInDefaultPriority(nonEmergency: isPoliceNonEmergency);
 
-  /// The pin built from the two boxes, or null until both are valid numbers.
+  /// The pin dropped on the map, or null until one is chosen. Held as text so
+  /// the form keeps one representation for it.
   GeoPoint? get location {
     final lat = parseLatitude(latitudeText);
     final lng = parseLongitude(longitudeText);
@@ -98,7 +99,7 @@ class WalkInReportState {
         if (isFire && fireType == null) 'the type of fire',
         if (walkInDescriptionError(description) != null)
           'what happened (at least $walkInMinDescriptionLength characters)',
-        if (location == null) 'the latitude and longitude',
+        if (location == null) 'the location on the map',
       ];
 
   bool get isValid => missing.isEmpty;

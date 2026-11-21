@@ -15,7 +15,15 @@ class LocationPickerMap extends ConsumerStatefulWidget {
   /// Existing location when editing, otherwise null.
   final LatLng? initialPoint;
 
-  const LocationPickerMap({super.key, this.initialPoint});
+  /// Placeholder of the search bar; each caller words it for what is being
+  /// picked (a station, the scene of an incident...).
+  final String searchHint;
+
+  const LocationPickerMap({
+    super.key,
+    this.initialPoint,
+    this.searchHint = 'Search a station name or address',
+  });
 
   @override
   ConsumerState<LocationPickerMap> createState() => _LocationPickerMapState();
@@ -101,7 +109,7 @@ class _LocationPickerMapState extends ConsumerState<LocationPickerMap> {
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => _search(),
                     decoration: InputDecoration(
-                      hintText: 'Search a station name or address',
+                      hintText: widget.searchHint,
                       filled: true,
                       fillColor: Colors.white,
                       isDense: true,

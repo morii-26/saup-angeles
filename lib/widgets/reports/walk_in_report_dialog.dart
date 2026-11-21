@@ -1,20 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '/enum/fire_type.dart';
 import '/enum/police_concern_type.dart';
 import '/enum/report_priority.dart';
+import '/providers/admin/emergency_service_provider.dart'
+    show locationPickerProvider;
 import '/providers/auth_provider.dart';
+import '/providers/station_location_provider.dart';
 import '/providers/walk_in_report_provider.dart';
+import '/state/admin/location_picker_state.dart';
 import '/state/walk_in_report_state.dart';
 import '/viewmodels/walk_in_report_viewmodel.dart';
 import '/utils/admin/department_style.dart';
 import '/utils/app_colors.dart';
-import '/utils/coordinate_input.dart';
 import '/utils/report_priority_style.dart';
 import '/utils/snackbar_helper.dart';
 import '/utils/walk_in_report_helpers.dart';
+import '/widgets/admin/location_picker_map.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
 import '/widgets/reports/report_detail_dialog.dart' show policeConcernTypeLabel;
@@ -47,8 +52,6 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
   final _contactController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _landmarkController = TextEditingController();
-  final _latitudeController = TextEditingController();
-  final _longitudeController = TextEditingController();
 
   // Set once the dispatcher presses Submit. From then on, missing items are
   // highlighted and listed next to the button.
@@ -60,8 +63,6 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
     _contactController.dispose();
     _descriptionController.dispose();
     _landmarkController.dispose();
-    _latitudeController.dispose();
-    _longitudeController.dispose();
     super.dispose();
   }
 
@@ -69,22 +70,9 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
 
   WalkInReportViewModel get _vm => ref.read(walkInReportProvider.notifier);
 
-  void _onLatitudeChanged(String value) {
-    // "15.1621588, 120.5939954" pasted into the first box fills both.
-    final pair = splitCoordinatePair(value);
-
-    if (pair != null) {
-      _latitudeController.text = pair.latitude;
-      _latitudeController.selection =
-          TextSelection.collapsed(offset: pair.latitude.length);
-      _longitudeController.text = pair.longitude;
-      _vm.setCoordinates(pair.latitude, pair.longitude);
-      return;
-    }
-
-    _vm.setLatitudeText(value);
-  }
-
+  /// Moves the pin to the dispatcher's own station (for something happening at
+  /// or right outside the station). The picker flies the map there and looks
+  /// up the address; the listener in [build] copies the point into the form.
   void _useStationLocation() {
     final ok = _vm.useStationLocation();
 
@@ -96,10 +84,13 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
       return;
     }
 
-    final state = ref.read(walkInReportProvider);
+    final point = ref.read(walkInReportProvider).location;
 
-    _latitudeController.text = state.latitudeText;
-    _longitudeController.text = state.longitudeText;
+    if (point == null) return;
+
+    ref
+        .read(locationPickerProvider.notifier)
+        .setPointFromCoordinates(LatLng(point.latitude, point.longitude));
   }
 
   Future<void> _requestDiscard() async {
@@ -216,6 +207,19 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
     final busy = state.isSubmitting;
     final missing = _attempted ? state.missing : const <String>[];
 
+    // The map is the only way to set the location: whenever the pin is
+    // dropped, tapped, dragged or searched, the form follows.
+    ref.listen<LocationPickerState>(locationPickerProvider, (prev, next) {
+      final point = next.point;
+
+      if (point == null || prev?.point == point) return;
+
+      _vm.setCoordinates(
+        point.latitude.toStringAsFixed(7),
+        point.longitude.toStringAsFixed(7),
+      );
+    });
+
     return AppDialogShell(
       title: 'Log Walk-in Report',
       subtitle: 'Record a report from someone who came to the station.',
@@ -250,7 +254,7 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
                 _incidentSection(state, agency),
                 _descriptionSection(state),
                 if (!state.isPoliceNonEmergency) _alsoAlertSection(state),
-                _locationSection(),
+                _locationSection(state),
               ],
             ),
             if (missing.isNotEmpty) ...[
@@ -511,20 +515,19 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
     );
   }
 
-  Widget _locationSection() {
-    const numberKeyboard =
-        TextInputType.numberWithOptions(decimal: true, signed: true);
-    // Commas and spaces are allowed so a "lat, lng" pair can be pasted into
-    // the first box; it is split into the two boxes straight away.
-    final numberFormat =
-        FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-+,;\s]'));
+  Widget _locationSection(WalkInReportState state) {
+    final picker = ref.watch(locationPickerProvider);
+    final station = ref.watch(stationLocationProvider);
+
+    // Opens on the dispatcher's own station when it is known (the camera only
+    // moves there; no pin is dropped until the dispatcher chooses a spot).
+    final center = station.isReady ? station.position : null;
 
     return DialogSection(
       icon: Icons.place_outlined,
       title: 'Where Did It Happen?',
-      description: 'Enter the latitude and longitude. You can paste both '
-          'numbers together, like "15.1613559, 120.5914015", into the first '
-          'box.',
+      description: 'Search for the place, or click the map to drop a pin. '
+          'Drag the pin to fine-tune it.',
       trailing: TextButton.icon(
         onPressed: _useStationLocation,
         icon: const Icon(Icons.home_work_outlined, size: 16),
@@ -533,53 +536,74 @@ class _WalkInReportDialogState extends ConsumerState<WalkInReportDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _fieldHeader('Latitude'),
-                    TextFormField(
-                      controller: _latitudeController,
-                      keyboardType: numberKeyboard,
-                      inputFormatters: [numberFormat],
-                      onChanged: _onLatitudeChanged,
-                      decoration: _decoration('15.1613559'),
-                      validator: (v) => latitudeError(
-                        v ?? '',
-                        longitudeRaw: _longitudeController.text,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _fieldHeader('Longitude'),
-                    TextFormField(
-                      controller: _longitudeController,
-                      keyboardType: numberKeyboard,
-                      inputFormatters: [numberFormat],
-                      onChanged: _vm.setLongitudeText,
-                      decoration: _decoration('120.5914015'),
-                      validator: (v) => longitudeError(v ?? ''),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          SizedBox(
+            height: 380,
+            child: LocationPickerMap(
+              initialPoint: center,
+              searchHint: 'Search a place or address',
+            ),
           ),
+          const SizedBox(height: 10),
+          _pinReadout(state, picker),
+          if (_attempted && state.location == null)
+            _chipError('Drop a pin on the map to mark where it happened.'),
           const SizedBox(height: 14),
           _fieldHeader('Nearby Landmark (Optional)'),
           TextFormField(
             controller: _landmarkController,
             onChanged: _vm.setLandmark,
             decoration: _decoration('e.g. Beside the barangay hall'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// What the pin currently points at, so the dispatcher can confirm it with
+  /// the person at the counter.
+  Widget _pinReadout(WalkInReportState state, LocationPickerState picker) {
+    final point = state.location;
+    final address = picker.address;
+
+    final String text;
+
+    if (point == null) {
+      text = 'No pin yet.';
+    } else {
+      final coordinates =
+          '${point.latitude.toStringAsFixed(6)}, ${point.longitude.toStringAsFixed(6)}';
+
+      text = address == null || address.isEmpty
+          ? coordinates
+          : '$address\n$coordinates';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.dashBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.location_on,
+            size: 18,
+            color: point == null ? AppColors.text3 : AppColors.brand,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.35,
+                color: point == null ? AppColors.text3 : AppColors.text1,
+              ),
+            ),
           ),
         ],
       ),
