@@ -17,6 +17,7 @@ import '/enum/emergency_type.dart';
 import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
 import '/utils/map_circles.dart';
+import '/utils/map_fit.dart';
 import '/providers/selected_incident_provider.dart';
 import '/providers/admin/map_pin_provider.dart';
 import '/providers/user_pin_icon_provider.dart';
@@ -59,6 +60,11 @@ class MapWidget extends ConsumerStatefulWidget {
   /// when a report dialog opens over it.
   final int modalBaseline;
 
+  /// Live Incidents maps: draws an "All Incidents" button that frames every
+  /// pin in [reports] together with the station marker. Off for maps that
+  /// show no incidents (the dashboard home card).
+  final bool showAllIncidentsButton;
+
   const MapWidget({
     super.key,
     this.reports = const [],
@@ -69,6 +75,7 @@ class MapWidget extends ConsumerStatefulWidget {
     this.onToggleFullScreen,
     this.initialCamera,
     this.modalBaseline = 0,
+    this.showAllIncidentsButton = false,
   });
 
   @override
@@ -86,6 +93,11 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
   // Last camera the dispatcher moved to (onCameraMove), handed to the Full
   // Map dialog so it opens on the same view.
   CameraPosition? _camera;
+
+  // True while the camera is showing the "All Incidents + station" view. Set
+  // by the button, cleared by any other programmatic camera move (go to
+  // station, go to pin) so the button never claims a view that was replaced.
+  bool _showingAll = false;
 
   /// BitmapDescriptor.hueAzure (210 degrees) as a colour, for the responder
   /// pin. Advanced markers take a PinConfig rather than a hue.
@@ -277,14 +289,31 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
               child: Center(child: _LocationBanner(state: state)),
             ),
 
-            // Prominent Full Map / Exit Full Map button.
-            if (widget.onToggleFullScreen != null)
+            // Left column: Full Map / Exit Full Map, then All Incidents.
+            if (widget.onToggleFullScreen != null ||
+                widget.showAllIncidentsButton)
               Positioned(
                 top: 10,
                 left: 10,
-                child: _FullMapButton(
-                  isFullScreen: widget.isFullScreen,
-                  onPressed: () => widget.onToggleFullScreen!(_camera),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.onToggleFullScreen != null)
+                      _FullMapButton(
+                        isFullScreen: widget.isFullScreen,
+                        onPressed: () => widget.onToggleFullScreen!(_camera),
+                      ),
+                    if (widget.onToggleFullScreen != null &&
+                        widget.showAllIncidentsButton)
+                      const SizedBox(height: 8),
+                    if (widget.showAllIncidentsButton)
+                      _AllIncidentsButton(
+                        active: _showingAll,
+                        incidentCount: _incidentsInCity,
+                        onPressed: _toggleAllIncidents,
+                      ),
+                  ],
                 ),
               ),
 
@@ -320,6 +349,70 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
   }
 
   static const _focusZoom = 16.0;
+
+  /// Incident pins inside the Angeles City box: what the "All Incidents"
+  /// view can actually frame.
+  int get _incidentsInCity => widget.reports
+      .where(
+        (r) => AngelesCityBounds.contains(
+          LatLng(r.location.latitude, r.location.longitude),
+        ),
+      )
+      .length;
+
+  void _setShowingAll(bool value) {
+    if (_showingAll == value || !mounted) return;
+    setState(() => _showingAll = value);
+  }
+
+  /// "All Incidents" button. First press: clear the highlighted incident and
+  /// frame every incident together with the station marker. Second press:
+  /// back to the station view.
+  Future<void> _toggleAllIncidents() async {
+    final controller = _controller;
+
+    if (controller == null) return;
+
+    if (_showingAll) {
+      await _goToStation();
+      return;
+    }
+
+    final state = ref.read(mapProvider);
+
+    // The Manila fallback is not a station: leave it out of the framing.
+    final fit = computeAllIncidentsFit(
+      incidents: [
+        for (final r in widget.reports)
+          LatLng(r.location.latitude, r.location.longitude),
+      ],
+      station: state.locationStatus == LocationStatus.station
+          ? state.stationPosition
+          : null,
+    );
+
+    ref.read(selectedIncidentProvider.notifier).clear();
+    _setShowingAll(true);
+
+    try {
+      if (fit == null) {
+        // No incident and no known station inside the city: show the city.
+        await controller.animateCamera(
+          CameraUpdate.newLatLngBounds(AngelesCityBounds.bounds, 24),
+        );
+      } else if (fit.point != null) {
+        await controller.animateCamera(
+          CameraUpdate.newLatLngZoom(fit.point!, _focusZoom),
+        );
+      } else {
+        await controller.animateCamera(
+          CameraUpdate.newLatLngBounds(fit.bounds!, 70),
+        );
+      }
+    } catch (e) {
+      debugPrint('[MAP] Could not frame all incidents: $e');
+    }
+  }
 
   /// Dispatched and handed to a responder: the only reports whose responder
   /// position is shown.
@@ -409,6 +502,7 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
       return;
     }
 
+    _setShowingAll(false);
     ref.read(selectedIncidentProvider.notifier).clear();
     await _controller?.animateCamera(
       CameraUpdate.newLatLngZoom(state.stationPosition, _focusZoom),
@@ -418,6 +512,8 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
   Future<void> _focusOn(LatLng target, String? reportId) async {
     final controller = _controller;
     if (controller == null) return;
+
+    _setShowingAll(false);
 
     await controller.animateCamera(
       CameraUpdate.newLatLngZoom(target, _focusZoom),
@@ -695,6 +791,65 @@ class _FullMapButton extends StatelessWidget {
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Pill toggle that frames every incident together with the station marker.
+/// Highlighted (brand colour) while that view is showing; the count is the
+/// number of incident pins inside Angeles City.
+class _AllIncidentsButton extends StatelessWidget {
+  final bool active;
+  final int incidentCount;
+  final VoidCallback onPressed;
+
+  const _AllIncidentsButton({
+    required this.active,
+    required this.incidentCount,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = active ? Colors.white : AppColors.text1;
+
+    return Tooltip(
+      message: active
+          ? 'Back to my station'
+          : 'Show all incidents and my station',
+      child: Container(
+        decoration: BoxDecoration(
+          color: active ? AppColors.brand : Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          border: active ? null : Border.all(color: AppColors.border),
+          boxShadow: _kControlShadow,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onPressed,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.zoom_out_map, size: 18, color: foreground),
+                  const SizedBox(width: 6),
+                  Text(
+                    'All Incidents ($incidentCount)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: foreground,
                     ),
                   ),
                 ],

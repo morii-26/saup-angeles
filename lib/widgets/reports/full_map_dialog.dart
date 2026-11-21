@@ -49,6 +49,7 @@ class _FullMapDialog extends ConsumerWidget {
       child: MapWidget(
         reports: reports,
         trackResponders: true,
+        showAllIncidentsButton: true,
         isFullScreen: true,
         initialCamera: initialCamera,
         // This dialog is itself the one open modal; the map only locks when

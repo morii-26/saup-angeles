@@ -16,25 +16,31 @@ int priorityRank(ReportPriorityEnum priority) {
   }
 }
 
-/// Live Incidents order: Critical, High, Medium, Low; within one priority the
-/// newest report first. The report id is the last tie-break so two reports
-/// created in the same instant never swap places between rebuilds.
+/// Priority first (Critical, High, Medium, Low), then creation time (newest
+/// first), then report id as the last tie-break so two reports created in the
+/// same instant never swap places between rebuilds.
+///
+/// Exposed as a comparator so every table (Live Incidents, Reports and the
+/// Super Admin Received Reports) shares exactly one ordering rule.
+int compareByPriorityThenNewest(ReportModel a, ReportModel b) {
+  final byPriority = priorityRank(b.priority).compareTo(priorityRank(a.priority));
+
+  if (byPriority != 0) return byPriority;
+
+  final byNewest = b.createdAt.compareTo(a.createdAt);
+
+  if (byNewest != 0) return byNewest;
+
+  return a.reportID.compareTo(b.reportID);
+}
+
+/// Table order: Critical, High, Medium, Low; within one priority the newest
+/// report first.
 ///
 /// A pure function of the list, so it is re-applied on every stream update
-/// (see activeReportsProvider): a new report lands in its priority's block,
-/// and a report whose priority was changed moves to its new block.
+/// (see activeReportsProvider / allReportsProvider): a new report lands in its
+/// priority's block at its chronological position, and a report whose priority
+/// was changed moves to its new block.
 List<ReportModel> sortByPriorityThenNewest(Iterable<ReportModel> reports) {
-  return reports.toList()
-    ..sort((a, b) {
-      final byPriority =
-          priorityRank(b.priority).compareTo(priorityRank(a.priority));
-
-      if (byPriority != 0) return byPriority;
-
-      final byNewest = b.createdAt.compareTo(a.createdAt);
-
-      if (byNewest != 0) return byNewest;
-
-      return a.reportID.compareTo(b.reportID);
-    });
+  return reports.toList()..sort(compareByPriorityThenNewest);
 }

@@ -11,6 +11,7 @@ import '/providers/report_proximity_provider.dart';
 import '/utils/duplicate_report_finder.dart';
 import '/utils/report_proximity.dart';
 import '/utils/app_colors.dart';
+import '/utils/report_created_format.dart';
 import '/utils/report_priority_style.dart';
 import '/viewmodels/report_pagination_viewmodel.dart';
 import '/viewmodels/reports_viewmodel.dart';
@@ -18,8 +19,8 @@ import '/widgets/admin/department_chip.dart';
 import '/widgets/reports/report_detail_dialog.dart';
 import '/utils/glass_dashboard_theme.dart';
 
-/// The Reporter / Description / Report Type / (Concern Type) / Priority /
-/// Action table with Previous/Next pagination. Shared by the Live Incidents
+/// The Reporter / Reference / Created / Description / Report Type /
+/// (Concern Type) / Priority / Action table with Previous/Next pagination. Shared by the Live Incidents
 /// and Reports views so they always look and behave the same; each view
 /// only supplies the page of reports, the copy, and what "View" does.
 ///
@@ -146,6 +147,7 @@ class PaginatedReportsTable extends ConsumerWidget {
     // flexible columns down to nothing (which wraps their text one letter per
     // line), the header and rows get a minimum width and scroll sideways.
     final fixedWidth = _referenceWidth +
+        _createdWidth +
         _reportTypeWidth +
         _unitWidth +
         _priorityWidth +
@@ -185,6 +187,7 @@ class PaginatedReportsTable extends ConsumerWidget {
             ),
           const _ColHeader('Reporter', flex: 2),
           const _FixedColHeader('Reference Number', width: _referenceWidth),
+          const _FixedColHeader('Created', width: _createdWidth),
           const _ColHeader('Description', flex: 3),
           const _FixedColHeader('Report Type', width: _reportTypeWidth),
           if (showDepartment) ...const [
@@ -308,11 +311,45 @@ class PaginatedReportsTable extends ConsumerWidget {
 const _cellGap = 12.0;
 const _selectColumnWidth = 36.0;
 const _referenceWidth = 150.0;
+const _createdWidth = 112.0;
 const _reportTypeWidth = 150.0;
 const _departmentWidth = 120.0;
 const _agencyWidth = 150.0;
 const _unitWidth = 180.0;
 const _priorityWidth = 96.0;
+
+/// When the report was filed: the date on one line and the time under it, in
+/// the viewer's local time. The full timestamp (with seconds) is the tooltip.
+class _CreatedCell extends StatelessWidget {
+  final DateTime createdAt;
+
+  const _CreatedCell({required this.createdAt});
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: reportCreatedFull(createdAt),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            reportCreatedDate(createdAt),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13, color: AppColors.text1),
+          ),
+          Text(
+            reportCreatedTime(createdAt),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5, color: AppColors.text2),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// The primary responder, with the buddy-system partner (if any) on a second
 /// line: "Juan Dela Cruz" / "& PO2 Pedro Santos". A dash when nobody is
@@ -981,6 +1018,13 @@ class _ReportRow extends ConsumerWidget {
                     ),
                 ],
               ),
+            ),
+          ),
+          SizedBox(
+            width: _createdWidth,
+            child: Padding(
+              padding: const EdgeInsets.only(right: _cellGap),
+              child: _CreatedCell(createdAt: report.createdAt),
             ),
           ),
           Expanded(

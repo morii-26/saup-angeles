@@ -10,6 +10,7 @@ import '/repositories/admin/global_report_repository.dart';
 import '/state/admin/global_reports_state.dart';
 import '/state/report_export_state.dart';
 import '/utils/report_filtering.dart';
+import '/utils/report_sorting.dart';
 import '/viewmodels/report_pagination_viewmodel.dart' show ReportPage;
 import '/viewmodels/admin/global_reports_export_viewmodel.dart';
 import '/viewmodels/admin/global_reports_viewmodel.dart';
@@ -104,7 +105,7 @@ final filteredGlobalReportsProvider = Provider<List<ReportModel>>((ref) {
     });
   }
 
-  return results.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  return sortByPriorityThenNewest(results);
 });
 
 class GlobalReportCounts {

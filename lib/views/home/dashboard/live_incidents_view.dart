@@ -425,6 +425,7 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
           MapWidget(
             reports: activeReports,
             trackResponders: true,
+            showAllIncidentsButton: true,
             height: _mapHeight(context),
             onToggleFullScreen: _openFullMap,
             onReportTap: (report) {

@@ -23,17 +23,15 @@ const liveReportStatuses = {
   ReportStatus.held,
 };
 
-List<ReportModel> _newestFirst(Iterable<ReportModel> reports) {
-  return reports.toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-}
-
 /// Every report matching the Reports tab's active filters (search, status,
-/// priority, date range — see reportsFilterProvider), newest first.
+/// priority, date range — see reportsFilterProvider), ordered by priority
+/// (Critical to Low) and newest first within a priority, the same rule as
+/// Live Incidents.
 final allReportsProvider = Provider<List<ReportModel>>((ref) {
   final reports = ref.watch(reportProvider.select((s) => s.reports));
   final filter = ref.watch(reportsFilterProvider);
 
-  return _newestFirst(applyReportFilters(reports, filter));
+  return sortByPriorityThenNewest(applyReportFilters(reports, filter));
 });
 
 /// Only pending / accepted / dispatched / onScene, further narrowed by the
