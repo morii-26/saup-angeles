@@ -212,6 +212,35 @@ class ReportDetailDialog extends ConsumerWidget {
         source != null ? source(ref) : ref.watch(reportByIdProvider(reportID));
 
     if (report == null) {
+      final held = ref.watch(
+        reportProvider.select(
+          (s) => s.heldReports.any((r) => r.reportID == reportID),
+        ),
+      );
+
+      if (held) {
+        return AppDialogShell(
+          title: 'Report On Hold',
+          size: AppDialogSize.compact,
+          icon: Icons.gpp_maybe_outlined,
+          iconColor: AppColors.text2,
+          actions: [
+            DialogButton(
+              label: 'Close',
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+          child: const Text(
+            'The sender\'s online reporting is suspended for prank reports, so '
+            'this report is held out of the active tables and sent to the '
+            'Super Admin\'s Prank Appeal tab. It comes back by itself when the '
+            'suspension ends or is lifted.',
+            softWrap: true,
+            style: TextStyle(fontSize: 14.5, height: 1.5),
+          ),
+        );
+      }
+
       return AppDialogShell(
         title: 'Report Not Available',
         size: AppDialogSize.compact,
@@ -1277,6 +1306,7 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
   Future<void> _toggle() async {
     // Grab everything that needs `context`/`ref` before the first await.
     final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
     final viewModel = ref.read(reportProvider.notifier);
     final target = !widget.report.isPrank;
 
@@ -1300,6 +1330,12 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
       );
 
       _show(messenger, _successMessage(result), isError: false);
+
+      // A suspension or ban takes this report (and the sender's others) out
+      // of the dispatcher tables, so there is nothing left to show here.
+      if (result.isPrank && result.reportingRestricted && navigator.mounted) {
+        navigator.pop();
+      }
     } on FirebaseFunctionsException catch (e) {
       debugPrint('[PRANK] ${e.code}: ${e.message}');
       _show(messenger, _errorMessage(e), isError: true);
@@ -1386,10 +1422,12 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
       PrankFlagOutcome.suspended =>
         'Flagged as prank. This is prank report #${result.strikeCount}, so the '
             'reporter\'s online reporting is suspended for '
-            '${result.strikeCount == 2 ? 7 : 30} days.',
+            '${result.strikeCount == 2 ? 7 : 30} days. Their reports were '
+            'moved to the Super Admin\'s Prank Appeal tab.',
       PrankFlagOutcome.banned =>
         'Flagged as prank. This is prank report #${result.strikeCount}, so the '
-            'reporter\'s online reporting has been banned.',
+            'reporter\'s online reporting has been banned. Their reports were '
+            'moved to the Super Admin\'s Prank Appeal tab.',
       PrankFlagOutcome.restored =>
         'Prank flag removed. The reporter\'s online reporting was restored.',
       PrankFlagOutcome.unflagged => 'Prank flag removed.',

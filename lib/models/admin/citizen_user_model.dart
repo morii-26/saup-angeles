@@ -245,9 +245,28 @@ class CitizenUser {
       ? null
       : deactivatedAt?.millisecondsSinceEpoch.toReadableDateTime();
 
-  /// True while the account is locked BY the prank-report feature (not
-  /// deactivated for any other reason): the accounts the Appeals tab lists.
-  final bool prankLocked;
+  /// 4+ pranks: reporting banned until a Super Admin lifts it.
+  final bool reportingBanned;
+
+  /// End of a 7 / 30 day reporting suspension (`reportingSuspendedUntil`), or
+  /// null. Past, it no longer blocks anything, but nothing is written when it
+  /// passes, so it is always read against the clock (see [prankLockedAt]).
+  final DateTime? reportingSuspendedUntil;
+
+  /// Locked by the old "deactivate at 2 strikes" rule (`isDeactivated` with
+  /// `deactivationReason == 'prank_reports'`).
+  final bool legacyPrankLock;
+
+  /// Whether the account is locked BY the prank-report feature (not
+  /// deactivated for any other reason) at [now]: the accounts the Appeals tab
+  /// lists. A suspension drops out of this by itself when it ends.
+  bool prankLockedAt(DateTime now) =>
+      reportingBanned ||
+      legacyPrankLock ||
+      (reportingSuspendedUntil?.isAfter(now) ?? false);
+
+  /// [prankLockedAt] for the current time.
+  bool get prankLocked => prankLockedAt(AppClock.realNow());
 
   /// Verification documents discovered on the profile.
   final List<CredentialDoc> credentials;
@@ -285,7 +304,9 @@ class CitizenUser {
     this.prankStrikes = 0,
     this.deactivatedAt,
     this.isActive = true,
-    this.prankLocked = false,
+    this.reportingBanned = false,
+    this.reportingSuspendedUntil,
+    this.legacyPrankLock = false,
   });
 
   // Keys already shown in the header/table, never repeated under "details".
@@ -462,11 +483,14 @@ class CitizenUser {
       prankStrikes: (map['prankStrikes'] as num?)?.toInt() ?? 0,
       deactivatedAt: time('deactivatedAt'),
       isActive: !isTrue(map['isDeactivated']) && !isFalse(map['isActive']),
-      prankLocked: map['reportingBanned'] == true ||
-          ((map['reportingSuspendedUntil'] as num?)?.toInt() ?? 0) >
-              AppClock.realNow().millisecondsSinceEpoch ||
-          (map['isDeactivated'] == true &&
-              map['deactivationReason'] == 'prank_reports'),
+      reportingBanned: map['reportingBanned'] == true,
+      reportingSuspendedUntil: switch (map['reportingSuspendedUntil']) {
+        final num ms when ms > 0 =>
+          DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
+        _ => null,
+      },
+      legacyPrankLock: map['isDeactivated'] == true &&
+          map['deactivationReason'] == 'prank_reports',
     );
   }
 

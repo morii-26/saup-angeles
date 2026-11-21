@@ -22,6 +22,7 @@ import '/utils/app_colors.dart';
 import '/services/clock/app_clock.dart';
 import '/utils/coordinate_input.dart';
 import '/utils/relative_time.dart';
+import '/utils/reporter_search.dart' show reporterQueryTokens;
 import '/utils/report_priority_style.dart';
 import '/utils/sms_report_helpers.dart';
 import '/utils/snackbar_helper.dart';
@@ -546,25 +547,52 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     );
   }
 
-  /// [text] split into plain and bold parts around the first (case-insensitive)
-  /// occurrence of [query]; just [text] when it does not contain it.
-  List<InlineSpan> _highlightMatch(String text, String query) {
-    final q = query.trim();
-    final at = q.isEmpty ? -1 : text.toLowerCase().indexOf(q.toLowerCase());
+  /// [name] split into plain and bold parts, bolding the start of each name
+  /// word that a typed word matched (case-insensitive), so a partial match
+  /// shows why this account was suggested.
+  List<InlineSpan> _highlightName(String name, String query) {
+    final lower = name.toLowerCase();
+    final bold = List<bool>.filled(name.length, false);
 
-    if (at < 0) return [TextSpan(text: text)];
+    for (final token in reporterQueryTokens(query.toLowerCase())) {
+      var from = 0;
 
-    return [
-      TextSpan(text: text.substring(0, at)),
-      TextSpan(
-        text: text.substring(at, at + q.length),
-        style: const TextStyle(
-          fontWeight: FontWeight.w700,
-          color: AppColors.text1,
-        ),
-      ),
-      TextSpan(text: text.substring(at + q.length)),
-    ];
+      while (true) {
+        final at = lower.indexOf(token, from);
+
+        if (at < 0) break;
+
+        final startsWord = at == 0 || RegExp(r'\s').hasMatch(lower[at - 1]);
+
+        if (startsWord) {
+          for (var i = at; i < at + token.length; i++) {
+            bold[i] = true;
+          }
+        }
+
+        from = at + 1;
+      }
+    }
+
+    const boldStyle = TextStyle(
+      fontWeight: FontWeight.w700,
+      color: AppColors.text1,
+    );
+
+    final spans = <InlineSpan>[];
+    var runStart = 0;
+
+    for (var i = 1; i <= name.length; i++) {
+      if (i == name.length || bold[i] != bold[runStart]) {
+        spans.add(TextSpan(
+          text: name.substring(runStart, i),
+          style: bold[runStart] ? boldStyle : null,
+        ));
+        runStart = i;
+      }
+    }
+
+    return spans;
   }
 
   Widget _suggestionList(List<ReporterMatch> suggestions, String query) {
@@ -590,19 +618,23 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
           return ListTile(
             dense: true,
             leading: const Icon(Icons.person_outline, size: 20),
-            title: Text(
-              s.fullName.isEmpty ? '(no name)' : s.fullName,
-              style: const TextStyle(fontSize: 14, color: AppColors.text1),
+            title: Text.rich(
+              TextSpan(
+                style: const TextStyle(fontSize: 14, color: AppColors.text1),
+                children: s.fullName.isEmpty
+                    ? const [TextSpan(text: '(no name)')]
+                    : _highlightName(s.fullName, query),
+              ),
             ),
             subtitle: Text.rich(
               TextSpan(
                 style:
                     const TextStyle(fontSize: 12.5, color: AppColors.text2),
                 children: [
-                  // The typed part is bold, so a partial match shows why
-                  // this account was suggested.
+                  // The contact number is shown only to tell apart people who
+                  // share a name; it is not searched.
                   if (s.contactNumber.isNotEmpty)
-                    ..._highlightMatch(s.contactNumber, query),
+                    TextSpan(text: s.contactNumber),
                   if (!s.isVerified)
                     TextSpan(
                       text: s.contactNumber.isEmpty

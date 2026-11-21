@@ -4,8 +4,11 @@ import '/models/report_model.dart';
 /// by the setReportPrankFlag Cloud Function; this only reads them and lifts a
 /// lock.
 abstract class PrankAppealRepository {
-  /// Live list of the reports flagged as a prank that [uid] sent.
-  Stream<List<ReportModel>> watchFlaggedReports(String uid);
+  /// Live list of EVERY report [uid] sent, flagged or not, newest first.
+  /// While the account is suspended these are held out of the dispatchers'
+  /// Live Incidents and Reports tables (a view filter only: their status and
+  /// responses are untouched), so this is where they are reviewed.
+  Stream<List<ReportModel>> watchReportsByUser(String uid);
 
   /// Unlocks the account with the one client update firestore.rules allows
   /// (a Super Admin, on an account locked for prank reports): unlocks it,

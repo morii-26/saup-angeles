@@ -1,7 +1,8 @@
 import '/enum/verification_status.dart';
 
-/// A `users` account found by name, ID or contact number. [uid] is the
-/// Firestore document ID, the same value reports store in `userID`.
+/// A `users` account found by name (or looked up by contact number). [uid] is
+/// the Firestore document ID, the same value reports store in `userID`. It is
+/// kept only to link the report to the account and is never searched or shown.
 class ReporterMatch {
   final String uid;
   final String fullName;

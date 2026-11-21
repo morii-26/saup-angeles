@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '/enum/verification_status.dart';
+import '/models/prank_restriction.dart';
 import '/models/reporter_account.dart';
 import '/models/reporter_match.dart';
 import '/models/reporter_snapshot.dart';
 import '/models/reporters_model.dart';
+import '/services/clock/app_clock.dart';
 import '/utils/reporter_search.dart';
 import 'reporter_repository.dart';
 
@@ -53,6 +57,64 @@ class FirestoreReporterRepository implements ReporterRepository {
     return _usersCollection.snapshots().map(
       (snapshot) => [for (final doc in snapshot.docs) _toMatch(doc)],
     );
+  }
+
+  @override
+  Stream<List<PrankRestriction>> watchPrankRestrictions() {
+    // Three small equality / range queries (no composite index) that together
+    // cover every kind of block; the list is merged by user ID.
+    final queries = <Query<Map<String, dynamic>>>[
+      _usersCollection.where('reportingBanned', isEqualTo: true),
+      _usersCollection.where(
+        'reportingSuspendedUntil',
+        isGreaterThan: AppClock.realNow().millisecondsSinceEpoch,
+      ),
+      _usersCollection.where('deactivationReason', isEqualTo: 'prank_reports'),
+    ];
+
+    late final StreamController<List<PrankRestriction>> controller;
+    final subs = <StreamSubscription<QuerySnapshot<Map<String, dynamic>>>>[];
+    final buckets = [for (final _ in queries) <String, PrankRestriction>{}];
+    final ready = List<bool>.filled(queries.length, false);
+
+    void emit() {
+      if (controller.isClosed || !ready.every((r) => r)) return;
+
+      final merged = <String, PrankRestriction>{};
+
+      for (final bucket in buckets) {
+        merged.addAll(bucket);
+      }
+
+      controller.add(merged.values.toList());
+    }
+
+    controller = StreamController<List<PrankRestriction>>(
+      onListen: () {
+        for (var i = 0; i < queries.length; i++) {
+          subs.add(
+            queries[i].snapshots().listen(
+              (snapshot) {
+                buckets[i] = {
+                  for (final doc in snapshot.docs)
+                    doc.id: PrankRestriction.fromUserMap(doc.id, doc.data()),
+                };
+                ready[i] = true;
+                emit();
+              },
+              onError: controller.addError,
+            ),
+          );
+        }
+      },
+      onCancel: () async {
+        for (final sub in subs) {
+          await sub.cancel();
+        }
+      },
+    );
+
+    return controller.stream;
   }
 
   @override
@@ -129,48 +191,30 @@ class FirestoreReporterRepository implements ReporterRepository {
     // "Ignacio, Mel" -> "Ignacio Mel" for matching names.
     final nameQuery = reporterQueryTokens(q).join(' ');
 
-    final queries = <Future<QuerySnapshot<Map<String, dynamic>>>>[];
-
-    // User ID: document IDs are case-sensitive, so the prefix goes as typed.
-    final idQueryIndex = looksLikeUserIdQuery(q) ? queries.length : -1;
-    if (idQueryIndex >= 0) {
-      queries.add(
-        _usersCollection
-            .where(FieldPath.documentId, isGreaterThanOrEqualTo: q)
-            .where(FieldPath.documentId, isLessThan: '$q\uf8ff')
-            .limit(limit)
-            .get(),
-      );
-    }
-
     // Names: the first and last typed word are each tried as a first AND a
     // last name, so "Mel Ignacio", "Ignacio Mel" and "Ignacio, Mel" all
     // find the same account (see namePrefixLookups). Accounts are then kept
-    // only if their full name matches every typed word.
-    for (final lookup in namePrefixLookups(q)) {
-      queries.add(_prefix(lookup.field, lookup.prefix, limit).get());
-    }
-
-    final snapshots = await Future.wait(queries);
+    // only if their full name matches every typed word. The user ID is never
+    // queried.
+    final snapshots = await Future.wait([
+      for (final lookup in namePrefixLookups(q))
+        _prefix(lookup.field, lookup.prefix, limit).get(),
+    ]);
 
     final byId = <String, ReporterMatch>{};
-    final idHits = <String>{};
 
-    for (var i = 0; i < snapshots.length; i++) {
-      for (final doc in snapshots[i].docs) {
+    for (final snapshot in snapshots) {
+      for (final doc in snapshot.docs) {
         byId.putIfAbsent(doc.id, () => _toMatch(doc));
-        if (i == idQueryIndex) idHits.add(doc.id);
       }
     }
 
     final matches = byId.values
-        .where((m) =>
-            idHits.contains(m.uid) || reporterNameMatches(m.fullName, nameQuery))
+        .where((m) => reporterNameMatches(m.fullName, nameQuery))
         .toList()
       ..sort((a, b) {
-        final rank = reporterMatchRank(uid: a.uid, fullName: a.fullName, query: q)
-            .compareTo(
-                reporterMatchRank(uid: b.uid, fullName: b.fullName, query: q));
+        final rank = reporterMatchRank(fullName: a.fullName, query: q)
+            .compareTo(reporterMatchRank(fullName: b.fullName, query: q));
 
         return rank != 0
             ? rank

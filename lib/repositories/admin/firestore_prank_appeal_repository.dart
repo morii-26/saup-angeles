@@ -10,12 +10,11 @@ class FirestorePrankAppealRepository implements PrankAppealRepository {
       : _firestore = firestore ?? FirebaseFirestore.instance;
 
   @override
-  Stream<List<ReportModel>> watchFlaggedReports(String uid) {
-    // Two equality filters need no composite index. Newest flag first.
+  Stream<List<ReportModel>> watchReportsByUser(String uid) {
+    // One equality filter needs no composite index; sorted here, newest first.
     return _firestore
         .collection('reports')
         .where('userID', isEqualTo: uid)
-        .where('isPrank', isEqualTo: true)
         .snapshots()
         .map((snapshot) {
       final reports = [
@@ -23,12 +22,7 @@ class FirestorePrankAppealRepository implements PrankAppealRepository {
           ReportModel.fromMap(doc.data(), doc.id),
       ];
 
-      reports.sort((a, b) {
-        final left = a.prankFlaggedAt ?? a.createdAt;
-        final right = b.prankFlaggedAt ?? b.createdAt;
-
-        return right.compareTo(left);
-      });
+      reports.sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
       return reports;
     });

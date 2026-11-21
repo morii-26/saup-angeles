@@ -11,10 +11,13 @@ import '/enum/report_status.dart';
 import '/models/forward_report_result.dart';
 import '/enum/report_priority.dart';
 import '/models/prank_flag_result.dart';
+import '/models/prank_restriction.dart';
+import '/providers/prank_restriction_provider.dart';
 import '/models/report_model.dart';
 import '/repositories/firestore_report_repository.dart';
 import '/providers/auth_provider.dart';
 import '/repositories/report_repository.dart';
+import '/services/clock/app_clock.dart';
 import '/state/report_state.dart';
 
 // Nullable now — no longer throws when there's no signed-in dispatcher.
@@ -64,8 +67,22 @@ class ReportViewModel extends Notifier<ReportState> {
 
   StreamSubscription? _reportsSubscription;
 
+  /// Every report the station stream delivered, held ones included. The
+  /// state's `reports` is this minus the held ones (see [_applyHold]).
+  List<ReportModel> _allReports = const [];
+
+  /// Reporters just flagged into a suspension, held at once (user ID -> end of
+  /// the hold, ms since epoch) because the account's own restriction fields
+  /// arrive a moment after the flag. Each entry lapses after
+  /// [_optimisticHold]; the live restriction stream takes over by then.
+  final Map<String, int> _justHeld = {};
+  static const _optimisticHold = Duration(seconds: 30);
+
   @override
   ReportState build() {
+    _allReports = const [];
+    _justHeld.clear();
+
     final dispatcher = ref.watch(currentDispatcherProvider);
 
     ref.onDispose(() {
@@ -86,7 +103,43 @@ class ReportViewModel extends Notifier<ReportState> {
     _repository = ref.watch(reportRepositoryProvider);
     _reporterRepository = ref.watch(reporterRepositoryProvider);
 
+    // A restriction starting, being lifted by a Super Admin, or ending on its
+    // own moves reports in or out of the tables without touching them.
+    ref.listen<Set<String>>(restrictedReporterIdsProvider, (_, _) {
+      _applyHold();
+    });
+
     return const ReportState();
+  }
+
+  /// Rebuilds `reports` / `heldReports` from [_allReports]. A held report is
+  /// only hidden from the dispatcher tables: its status and responses are not
+  /// changed, so it is exactly as it was when the restriction ends.
+  /// [loaded] marks a fresh delivery from Firestore (clears loading / error).
+  void _applyHold({bool loaded = false}) {
+    final nowMs = AppClock.realNow().millisecondsSinceEpoch;
+    _justHeld.removeWhere((_, until) => until <= nowMs);
+
+    final split = partitionHeldReports<ReportModel>(
+      _allReports,
+      {...ref.read(restrictedReporterIdsProvider), ..._justHeld.keys},
+      userIdOf: (r) => r.userID,
+    );
+
+    state = state.copyWith(
+      reports: split.visible,
+      heldReports: split.held,
+      isLoading: loaded ? false : null,
+      errorMessage: loaded ? null : state.errorMessage,
+    );
+  }
+
+  String _senderOf(String reportId) {
+    for (final report in _allReports) {
+      if (report.reportID == reportId) return report.userID;
+    }
+
+    return '';
   }
 
   List<ReportModel> get activeReports {
@@ -127,13 +180,9 @@ class ReportViewModel extends Notifier<ReportState> {
     );
 
     try {
-      final reports = await repository.getReports();
+      _allReports = await repository.getReports();
 
-      state = state.copyWith(
-        reports: reports,
-        isLoading: false,
-        errorMessage: null,
-      );
+      _applyHold(loaded: true);
 
       await _loadReporters();
     } catch (e, stackTrace) {
@@ -165,11 +214,9 @@ class ReportViewModel extends Notifier<ReportState> {
 
     _reportsSubscription = repository.watchReports().listen(
       (reports) {
-        state = state.copyWith(
-          reports: reports,
-          isLoading: false,
-          errorMessage: null,
-        );
+        _allReports = reports;
+
+        _applyHold(loaded: true);
       },
       onError: (error) {
         state = state.copyWith(
@@ -421,6 +468,10 @@ class ReportViewModel extends Notifier<ReportState> {
       throw StateError(message);
     }
 
+    // Read before the call: once the sender is held, the report leaves
+    // `state.reports`.
+    final sender = _senderOf(reportId);
+
     try {
       final result = await repository.setReportPrankFlag(
         reportId,
@@ -428,7 +479,23 @@ class ReportViewModel extends Notifier<ReportState> {
         reason: reason,
       );
 
+      if (sender.isNotEmpty) {
+        if (result.isPrank && result.reportingRestricted) {
+          // Suspended or banned by this flag: hold this report and the
+          // sender's others now, without waiting for the account update.
+          _justHeld[sender] =
+              AppClock.realNow().add(_optimisticHold).millisecondsSinceEpoch;
+
+          Timer(_optimisticHold + const Duration(seconds: 1), () {
+            if (ref.mounted) _applyHold();
+          });
+        } else if (!result.isPrank && !result.reportingRestricted) {
+          _justHeld.remove(sender);
+        }
+      }
+
       state = state.copyWith(errorMessage: null);
+      _applyHold();
 
       return result;
     } catch (e) {

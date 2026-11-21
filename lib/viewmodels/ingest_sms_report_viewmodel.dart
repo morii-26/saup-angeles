@@ -115,7 +115,7 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
     state = state.copyWith(guidance: updated);
   }
 
-  // ─── Reporter search (name or user ID) ───────────────────────────────────
+  // ─── Reporter search (by name) ───────────────────────────────────────────
 
   /// The search box changed. Typing over a picked reporter unlinks it.
   void setReporterQuery(String text) {
@@ -166,7 +166,7 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
   }
 
   /// Local search when the directory is loaded; otherwise the server prefix
-  /// search (user ID from 2 characters, names as before).
+  /// search. Both match the reporter's name only.
   Future<List<ReporterMatch>> _runSearch(String query) async {
     final directory = ref.read(reporterDirectoryProvider).value;
 
@@ -174,9 +174,7 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
       return searchReporterDirectory<ReporterMatch>(
         directory,
         query,
-        uidOf: (m) => m.uid,
         nameOf: (m) => m.fullName,
-        contactOf: (m) => m.contactNumber,
       );
     }
 
@@ -196,17 +194,8 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
 
       if (run != _searchRun) return;
 
-      // The typed text IS one account's user ID (a pasted ID): there is
-      // nothing to choose between, so link it exactly as clicking the
-      // suggestion would. A name can match several people and is always
-      // picked from the list.
-      final exact = results.where((m) => m.uid == query);
-
-      if (exact.isNotEmpty) {
-        selectReporter(exact.first);
-        return;
-      }
-
+      // A name can match several people, so the reporter is always picked
+      // from the list; nothing is linked automatically.
       state = state.copyWith(
         suggestions: results,
         isSearching: false,

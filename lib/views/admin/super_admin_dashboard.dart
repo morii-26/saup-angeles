@@ -72,7 +72,7 @@ class SuperAdminDashboardPage extends ConsumerWidget {
       icon: Icons.gpp_maybe_outlined,
       label: 'Prank Appeals',
       pageTitle: 'Prank Appeals',
-      pageSubtitle: 'Accounts locked for prank reports',
+      pageSubtitle: 'Suspended or banned accounts and their held reports',
     ),
     DashboardNavItem(
       icon: Icons.description_outlined,

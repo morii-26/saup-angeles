@@ -2,17 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '/enum/report_status.dart';
 import '/models/admin/citizen_user_model.dart';
+import '/models/report_model.dart';
 import '/providers/admin/prank_appeal_provider.dart';
 import '/utils/app_colors.dart';
 import '/utils/snackbar_helper.dart';
 import '/utils/title_case.dart';
 import '/widgets/common/dialog_kit.dart';
 
-/// Prank Appeals: accounts locked for repeated prank reports. A Super Admin
-/// reviews the reports that were flagged and can lift the lock. Lifting
-/// unlocks the account and restarts its strike count (earlier flags stay on
-/// record but no longer count).
+/// Prank Appeals: accounts suspended or banned for repeated prank reports.
+/// While an account is restricted, ALL of its reports (the flagged ones and
+/// the rest) are held out of the dispatchers' Live Incidents and Reports
+/// tables and listed here instead; their status is never changed. The hold
+/// ends by itself when the suspension runs out, or when a Super Admin lifts
+/// the lock, which also restarts the account's strike count (earlier flags
+/// stay on record but no longer count).
 class PrankAppealsView extends ConsumerWidget {
   const PrankAppealsView({super.key});
 
@@ -27,6 +32,8 @@ class PrankAppealsView extends ConsumerWidget {
       context,
       title: 'Lift this lock?',
       message: '$name will be able to log in and send reports again.\n\n'
+          'Their held reports return to the dispatchers\' Live Incidents and '
+          'Reports tables with their original status.\n\n'
           'Their earlier prank flags stay on record, but the strike count '
           'starts again from zero: their next prank report gives a warning, '
           'not another lock.',
@@ -99,7 +106,7 @@ class PrankAppealsView extends ConsumerWidget {
                       border: Border.all(color: AppColors.border),
                     ),
                     child: const Center(
-                      child: Text('No accounts are locked for prank reports.'),
+                      child: Text('No accounts are suspended or banned for prank reports.'),
                     ),
                   )
                 : Column(
@@ -135,8 +142,7 @@ class _AppealCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final flagged = ref.watch(flaggedReportsProvider(user.uid));
-    final locked = user.deactivatedAt;
+    final reports = ref.watch(userReportsProvider(user.uid));
 
     final contact = [
       if (user.email.isNotEmpty) user.email,
@@ -184,8 +190,7 @@ class _AppealCard extends ConsumerWidget {
                     [
                       '${user.prankStrikes} prank '
                           'report${user.prankStrikes == 1 ? '' : 's'}',
-                      if (locked != null)
-                        'locked ${DateFormat('d MMM y, h:mm a').format(locked.toLocal())}',
+                      _restrictionLabel(user),
                     ].join('  ·  '),
                     style: const TextStyle(
                       fontSize: 12,
@@ -217,64 +222,113 @@ class _AppealCard extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 14),
-          const Text(
-            'Flagged reports',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: AppColors.text2,
-            ),
-          ),
-          const SizedBox(height: 6),
-          flagged.when(
+          reports.when(
             loading: () => const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: LinearProgressIndicator(),
             ),
-            error: (e, _) => Text(
-              'Could not load the flagged reports.',
-              style: const TextStyle(color: AppColors.error, fontSize: 12),
+            error: (e, _) => const Text(
+              'Could not load this account\'s reports.',
+              style: TextStyle(color: AppColors.error, fontSize: 12),
             ),
-            data: (reports) => reports.isEmpty
-                ? const Text(
-                    'No flagged reports found.',
+            data: (list) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Held reports (${list.length})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text2,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Hidden from the dispatchers\' Live Incidents and Reports '
+                  'while the suspension lasts. Their status is unchanged.',
+                  style: TextStyle(fontSize: 12, color: AppColors.text2),
+                ),
+                const SizedBox(height: 6),
+                if (list.isEmpty)
+                  const Text(
+                    'No reports found.',
                     style: TextStyle(fontSize: 13, color: AppColors.text2),
                   )
-                : Column(
-                    children: [
-                      for (final report in reports)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.report_gmailerrorred,
-                                size: 16,
-                                color: AppColors.priorityHigh,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '${report.referenceNumber}  ·  '
-                                  '${toTitleCase(report.emergencyType.name)}',
-                                  style: const TextStyle(fontSize: 13),
-                                ),
-                              ),
-                              if (report.prankFlaggedAt != null)
-                                Text(
-                                  DateFormat('d MMM y').format(
-                                    report.prankFlaggedAt!.toLocal(),
-                                  ),
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: AppColors.text2,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
+                else
+                  for (final report in list) _HeldReportRow(report: report),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Suspended until 3 Dec 2026, 4:10 PM", "Reporting banned" or, for the old
+/// lock, "Locked".
+String _restrictionLabel(CitizenUser user) {
+  if (user.reportingBanned) return 'Reporting banned until lifted';
+
+  final until = user.reportingSuspendedUntil;
+
+  if (until != null && until.isAfter(DateTime.now())) {
+    return 'Suspended until ${DateFormat('d MMM y, h:mm a').format(until.toLocal())}';
+  }
+
+  final locked = user.deactivatedAt;
+
+  return locked == null
+      ? 'Locked'
+      : 'Locked ${DateFormat('d MMM y, h:mm a').format(locked.toLocal())}';
+}
+
+String _statusLabel(ReportStatus status) => switch (status) {
+      ReportStatus.pending => 'Pending',
+      ReportStatus.accepted => 'Accepted',
+      ReportStatus.dispatched => 'Dispatched',
+      ReportStatus.onScene => 'On scene',
+      ReportStatus.held => 'On hold',
+      ReportStatus.resolved => 'Resolved',
+    };
+
+class _HeldReportRow extends StatelessWidget {
+  final ReportModel report;
+
+  const _HeldReportRow({required this.report});
+
+  @override
+  Widget build(BuildContext context) {
+    final flagged = report.isPrank;
+    final date = flagged && report.prankFlaggedAt != null
+        ? 'Flagged ${DateFormat('d MMM y').format(report.prankFlaggedAt!.toLocal())}'
+        : DateFormat('d MMM y').format(report.createdAt.toLocal());
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(
+            flagged ? Icons.report_gmailerrorred : Icons.description_outlined,
+            size: 16,
+            color: flagged ? AppColors.priorityHigh : AppColors.text2,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              '${report.referenceNumber}  ·  '
+              '${toTitleCase(report.emergencyType.name)}  ·  '
+              '${_statusLabel(report.status)}'
+              '${flagged ? '  ·  PRANK' : ''}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: flagged ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ),
+          Text(
+            date,
+            style: const TextStyle(fontSize: 12, color: AppColors.text2),
           ),
         ],
       ),
