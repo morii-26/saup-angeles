@@ -80,6 +80,12 @@ class LocationPickerViewModel extends Notifier<LocationPickerState> {
     );
   }
 
+  /// Shows [message] under the search bar without moving the pin (for
+  /// example "that spot is outside Angeles City").
+  void notify(String message) {
+    state = state.copyWith(message: message);
+  }
+
   void clearResults() {
     state = state.copyWith(results: const [], message: null);
   }

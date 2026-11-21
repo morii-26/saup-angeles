@@ -27,7 +27,9 @@ class ReporterMatch {
   bool get isVerified => verificationStatus == VerificationStatusEnum.approved;
 
   /// What the search box shows once this account is picked: the name, or the
-  /// user ID for an account with no name on file (so the box is never left
-  /// blank next to a linked reporter).
-  String get displayLabel => fullName.trim().isNotEmpty ? fullName : uid;
+  /// contact number for an account with no name on file (so the box is never
+  /// left blank next to a linked reporter). The user ID is never shown.
+  String get displayLabel => fullName.trim().isNotEmpty
+      ? fullName
+      : (contactNumber.trim().isNotEmpty ? contactNumber : 'Registered user');
 }

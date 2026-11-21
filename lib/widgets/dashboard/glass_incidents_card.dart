@@ -344,9 +344,7 @@ class _ReportRowState extends ConsumerState<_ReportRow> {
     if (report.reporterName.trim().isNotEmpty) return report.reporterName;
     if (report.contactNumber.isNotEmpty) return 'Guest ${report.contactNumber}';
 
-    final id = report.userID;
-
-    return 'Reporter ${id.substring(0, math.min(6, id.length))}';
+    return 'Unknown reporter';
   }
 
   @override

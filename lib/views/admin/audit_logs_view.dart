@@ -399,15 +399,12 @@ class _ActorCell extends StatelessWidget {
     final name = entry.actorName.isNotEmpty
         ? entry.actorName
         : (names[entry.actorId] ?? '');
-    final shortId = entry.actorId.length > 8
-        ? '${entry.actorId.substring(0, 8)}...'
-        : entry.actorId;
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(name.isEmpty ? shortId : name),
+        Text(name.isEmpty ? 'Unknown account' : name),
         Text(
           entry.actorType,
           style: const TextStyle(fontSize: 11, color: AppColors.text2),
@@ -427,9 +424,13 @@ class _TargetCell extends StatelessWidget {
     if (entry.targetId == null) return const Text('-');
 
     // A report's reference number reads better than its document ID.
+    // A user's document ID is their account ID: never shown.
+    final isUser = entry.targetType == AuditTargetType.user;
     final label = entry.referenceNumber?.isNotEmpty == true
         ? entry.referenceNumber!
-        : entry.targetId!;
+        : isUser
+            ? 'User account'
+            : entry.targetId!;
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.center,

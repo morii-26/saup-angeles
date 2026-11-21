@@ -1,6 +1,7 @@
-/// Parsing and validation for the Latitude / Longitude boxes on the
-/// "Log SMS Report" form. Plain decimal degrees only (15.1621588), so what
-/// the dispatcher types is exactly what is stored.
+/// Parsing and validation of coordinates typed or pasted on the "Log SMS
+/// Report" form (the "Enter coordinates" box next to the map). Plain decimal
+/// degrees only (15.1621588), so what the dispatcher types is exactly what
+/// is stored.
 library;
 
 final _decimal = RegExp(r'^[+-]?(\d+\.?\d*|\.\d+)$');
@@ -80,6 +81,22 @@ final _pair = RegExp(
   if (match == null) return null;
 
   return (latitude: match.group(1)!, longitude: match.group(2)!);
+}
+
+/// Reads a "15.1621588, 120.5939954" pair (comma, semicolon or space between
+/// the two numbers) into a valid latitude and longitude, or null when it is
+/// not exactly two readable numbers in range.
+({double latitude, double longitude})? parseCoordinateEntry(String raw) {
+  final pair = splitCoordinatePair(raw);
+
+  if (pair == null) return null;
+
+  final lat = parseLatitude(pair.latitude);
+  final lng = parseLongitude(pair.longitude);
+
+  if (lat == null || lng == null) return null;
+
+  return (latitude: lat, longitude: lng);
 }
 
 /// Rough bounds of the Philippines, used only to warn about a likely typo

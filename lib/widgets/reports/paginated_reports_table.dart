@@ -900,14 +900,13 @@ class _ReportRow extends ConsumerWidget {
     // A verified reporter's name is locked in the report's snapshot; the live
     // account name is only the fallback for reports without one.
     final fullName = report.lockedReporterName ?? storedName?.trim() ?? '';
-    final shortId = report.userID.substring(0, min(6, report.userID.length));
     final reporterName = fullName.isNotEmpty
         ? fullName
         : report.reporterName.trim().isNotEmpty
             ? report.reporterName
             : report.contactNumber.isNotEmpty
                 ? 'Guest ${report.contactNumber}'
-                : 'Reporter $shortId';
+                : 'Unknown reporter';
 
     // Watched only on Live Incidents; select() so a row rebuilds only when
     // ITS own density changes.

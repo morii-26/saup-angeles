@@ -109,7 +109,7 @@ class UserVerificationView extends ConsumerWidget {
                 child: TextField(
                   onChanged: vm.setQuery,
                   decoration: const InputDecoration(
-                    hintText: 'Search name, email, phone or UID',
+                    hintText: 'Search name, email or phone',
                     prefixIcon: Icon(Icons.search),
                     isDense: true,
                     filled: true,

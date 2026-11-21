@@ -9,6 +9,7 @@ import '/utils/admin/date_format.dart';
 import '/utils/app_colors.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
+import '/models/audit/audit_constants.dart';
 
 Future<void> showAuditLogDetailDialog(
   BuildContext context,
@@ -30,6 +31,24 @@ Object? _yesNo(Object? value) {
   }
 
   if (value is List) return value.map(_yesNo).toList();
+
+  return value;
+}
+
+const _hiddenMetadataKeys = {'userid', 'uid', 'reporterid'};
+
+/// Drops user-ID keys from the raw metadata shown in the dialog. Display
+/// only: the stored audit entry is never changed.
+Object? _withoutUserIds(Object? value) {
+  if (value is Map) {
+    return {
+      for (final e in value.entries)
+        if (!_hiddenMetadataKeys.contains('${e.key}'.toLowerCase()))
+          e.key: _withoutUserIds(e.value),
+    };
+  }
+
+  if (value is List) return value.map(_withoutUserIds).toList();
 
   return value;
 }
@@ -117,10 +136,10 @@ class AuditLogDetailDialog extends ConsumerWidget {
     final names = ref.watch(auditActorNamesProvider);
     final actor = entry.actorName.isNotEmpty
         ? entry.actorName
-        : (names[entry.actorId] ?? entry.actorId);
+        : (names[entry.actorId] ?? 'Unknown account');
 
     final metadata = const JsonEncoder.withIndent('  ')
-        .convert(_yesNo(entry.metadata));
+        .convert(_yesNo(_withoutUserIds(entry.metadata)));
 
     return AppDialogShell(
       title: entry.actionLabel,
@@ -144,7 +163,6 @@ class AuditLogDetailDialog extends ConsumerWidget {
               children: [
                 DialogField(label: 'Name', value: actor, emphasize: true),
                 DialogField(label: 'Account Type', value: entry.actorType),
-                DialogField(label: 'Account ID', value: entry.actorId),
                 DialogField(label: 'Sign-In Method', value: entry.authType),
               ],
             ),
@@ -161,7 +179,9 @@ class AuditLogDetailDialog extends ConsumerWidget {
                   label: 'Item Affected',
                   value: entry.targetId == null
                       ? ''
-                      : '${entry.targetType ?? 'Item'}: ${entry.targetId}',
+                      : entry.targetType == AuditTargetType.user
+                          ? 'User account'
+                          : '${entry.targetType ?? 'Item'}: ${entry.targetId}',
                 ),
               ],
             ),

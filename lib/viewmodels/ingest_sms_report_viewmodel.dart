@@ -413,7 +413,7 @@ class IngestSmsReportViewModel extends Notifier<IngestSmsReportState> {
       final point = state.location;
 
       if (point == null) {
-        throw StateError('Enter a valid latitude and longitude.');
+        throw StateError('Drop a pin on the map to mark where it happened.');
       }
 
       // Optional extras: blank is fine, but a filled box must be readable, so

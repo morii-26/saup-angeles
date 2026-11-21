@@ -53,9 +53,20 @@ abstract final class GuardianConsentFields {
   /// Emails sent so far (max [maxSends]).
   static const sendCount = 'consentSendCount';
 
+  /// When the last consent email went out. Written only by Cloud Functions.
+  /// May be a Timestamp, int64 epoch milliseconds or an ISO-8601 string.
+  static const lastSentAt = 'consentLastSentAt';
+
   /// The send limit. Enforced outside the dashboard; shown here, and it is
   /// what unlocks the "Reset Send Limit" action.
   static const maxSends = 5;
+}
+
+/// Field names of the legal-terms acceptance data on a `users` document.
+abstract final class UserLegalFields {
+  /// When the user accepted the Terms / Privacy Policy. Same tolerated
+  /// formats as [GuardianConsentFields.lastSentAt].
+  static const acceptedAt = 'legalAcceptedAt';
 }
 
 /// One verification document found on a user profile.
@@ -186,6 +197,27 @@ class CitizenUser {
   /// Consent emails sent so far.
   final int consentSendCount;
 
+  /// When the last guardian-consent email was sent (`consentLastSentAt`).
+  /// Reads a Firestore Timestamp, int64 epoch milliseconds (or seconds), a
+  /// numeric string or an ISO-8601 string; a missing, null or unreadable
+  /// value is null, never an exception.
+  final DateTime? consentLastSentAt;
+
+  /// When the user accepted the legal terms (`legalAcceptedAt`). Same
+  /// tolerant parsing as [consentLastSentAt]; null when never accepted or
+  /// unreadable.
+  final DateTime? legalAcceptedAt;
+
+  /// `Oct 12, 2026 - 3:45 PM`, or null when no consent email was sent.
+  String? get consentLastSentAtLabel => consentLastSentAt
+      ?.millisecondsSinceEpoch
+      .toReadableDateTime();
+
+  /// `Oct 12, 2026 - 3:45 PM`, or null when the terms were not accepted.
+  String? get legalAcceptedAtLabel => legalAcceptedAt
+      ?.millisecondsSinceEpoch
+      .toReadableDateTime();
+
   /// A minor account: anything whose consent status is not "not required".
   bool get isMinorAccount => consentStatus != ConsentStatusEnum.notRequired;
 
@@ -199,6 +231,19 @@ class CitizenUser {
 
   /// When the account was locked for prank reports, if it is.
   final DateTime? deactivatedAt;
+
+  /// Whether the account is active. The reporter app stores the NEGATIVE
+  /// (`isDeactivated: true`), which read as a double negative in the review
+  /// dialog, so it is flipped once here: an account is active unless
+  /// `isDeactivated` is true or an explicit `isActive` is false. A missing
+  /// field means active. `true` / `false` saved as text are understood too.
+  final bool isActive;
+
+  /// `Oct 12, 2026 - 3:45 PM`, or null when the account is active or the
+  /// deactivation time is unknown.
+  String? get deactivatedAtLabel => isActive
+      ? null
+      : deactivatedAt?.millisecondsSinceEpoch.toReadableDateTime();
 
   /// True while the account is locked BY the prank-report feature (not
   /// deactivated for any other reason): the accounts the Appeals tab lists.
@@ -235,8 +280,11 @@ class CitizenUser {
     this.guardianContact = '',
     this.guardianRelationship,
     this.consentSendCount = 0,
+    this.consentLastSentAt,
+    this.legalAcceptedAt,
     this.prankStrikes = 0,
     this.deactivatedAt,
+    this.isActive = true,
     this.prankLocked = false,
   });
 
@@ -248,6 +296,11 @@ class CitizenUser {
     // Shown once, as the single "Updated At" field, never in the generic list.
     'updatedAt', 'profileUpdatedAt', 'updated_at', 'profile_updated_at',
     'birthDate',
+    // Parsed into consentLastSentAt / legalAcceptedAt and shown as labelled
+    // fields, so the generic list never prints them as raw numbers.
+    'consentLastSentAt', 'legalAcceptedAt',
+    // Shown once, as the positive "Active" field (and "Deactivated On").
+    'isDeactivated', 'isActive', 'deactivatedAt',
     'isSetup', 'firstName',
     'middleName', 'lastName', 'fullName', 'displayName', 'name', 'email',
     'phone', 'phoneNumber', 'contactNumber', 'photoURL', 'photoUrl',
@@ -309,6 +362,12 @@ class CitizenUser {
 
     // int, legacy Timestamp or numeric string; never throws.
     int? millis(String key) => parseEpochMillis(map[key]);
+
+    // A boolean, or one saved as text; anything else is neither.
+    bool isTrue(Object? v) =>
+        v == true || (v is String && v.trim().toLowerCase() == 'true');
+    bool isFalse(Object? v) =>
+        v == false || (v is String && v.trim().toLowerCase() == 'false');
 
     final composed = [
       text(['firstName']),
@@ -398,8 +457,11 @@ class CitizenUser {
       ),
       consentSendCount:
           (map[GuardianConsentFields.sendCount] as num?)?.toInt() ?? 0,
+      consentLastSentAt: time(GuardianConsentFields.lastSentAt),
+      legalAcceptedAt: time(UserLegalFields.acceptedAt),
       prankStrikes: (map['prankStrikes'] as num?)?.toInt() ?? 0,
       deactivatedAt: time('deactivatedAt'),
+      isActive: !isTrue(map['isDeactivated']) && !isFalse(map['isActive']),
       prankLocked: map['reportingBanned'] == true ||
           ((map['reportingSuspendedUntil'] as num?)?.toInt() ?? 0) >
               AppClock.realNow().millisecondsSinceEpoch ||

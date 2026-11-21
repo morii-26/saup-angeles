@@ -3,15 +3,21 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '/enum/emergency_type.dart';
 import '/enum/verification_status.dart';
 import '/models/report_model.dart';
 import '/models/reporter_match.dart';
+import '/providers/admin/emergency_service_provider.dart'
+    show locationPickerProvider;
 import '/providers/auth_provider.dart';
 import '/providers/ingest_sms_report_provider.dart';
+import '/providers/station_location_provider.dart';
+import '/state/admin/location_picker_state.dart';
 import '/state/ingest_sms_report_state.dart';
 import '/utils/admin/department_style.dart';
+import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
 import '/services/clock/app_clock.dart';
 import '/utils/coordinate_input.dart';
@@ -19,6 +25,7 @@ import '/utils/relative_time.dart';
 import '/utils/report_priority_style.dart';
 import '/utils/sms_report_helpers.dart';
 import '/utils/snackbar_helper.dart';
+import '/widgets/admin/location_picker_map.dart';
 import '/widgets/common/app_dialog.dart';
 import '/widgets/common/dialog_kit.dart';
 
@@ -53,8 +60,6 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
   late final TextEditingController _reporterController;
   late final TextEditingController _contactController;
   late final TextEditingController _landmarkController;
-  late final TextEditingController _latitudeController;
-  late final TextEditingController _longitudeController;
   late final TextEditingController _reportedAtController;
   late final TextEditingController _accuracyController;
   late final TextEditingController _suspectController;
@@ -76,8 +81,6 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     _reporterController = TextEditingController(text: draft.reporterQuery);
     _contactController = TextEditingController(text: draft.contactNumber);
     _landmarkController = TextEditingController(text: draft.landmark);
-    _latitudeController = TextEditingController(text: draft.latitudeText);
-    _longitudeController = TextEditingController(text: draft.longitudeText);
     _reportedAtController = TextEditingController(text: draft.reportedAtText);
     _accuracyController = TextEditingController(text: draft.accuracyText);
     _suspectController = TextEditingController(text: draft.suspectDescription);
@@ -92,6 +95,21 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
             .lookupContact(_contactController.text);
       }
     });
+
+    // Resuming a draft that already has a pin: put the map's pin back on it
+    // (the picker keeps nothing while the form is minimized). The listener in
+    // [build] copies the point into the form again, unchanged.
+    final saved = draft.location;
+
+    if (saved != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+
+        ref
+            .read(locationPickerProvider.notifier)
+            .setPointFromCoordinates(LatLng(saved.latitude, saved.longitude));
+      });
+    }
 
     // Resuming a draft: make sure the number has been checked.
     if (draft.contactNumber.trim().isNotEmpty && !draft.reporterPicked) {
@@ -111,8 +129,6 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     _reporterController.dispose();
     _contactController.dispose();
     _landmarkController.dispose();
-    _latitudeController.dispose();
-    _longitudeController.dispose();
     _reportedAtController.dispose();
     _accuracyController.dispose();
     _suspectController.dispose();
@@ -131,24 +147,6 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
     _lookupDebounce = Timer(const Duration(milliseconds: 600), () {
       if (mounted) vm.lookupContact(_contactController.text);
     });
-  }
-
-  void _onLatitudeChanged(String value) {
-    final vm = ref.read(ingestSmsReportProvider.notifier);
-
-    // "15.1621588, 120.5939954" pasted into the first box fills both.
-    final pair = splitCoordinatePair(value);
-
-    if (pair != null) {
-      _latitudeController.text = pair.latitude;
-      _latitudeController.selection =
-          TextSelection.collapsed(offset: pair.latitude.length);
-      _longitudeController.text = pair.longitude;
-      vm.setCoordinates(pair.latitude, pair.longitude);
-      return;
-    }
-
-    vm.setLatitudeText(value);
   }
 
   void _clearReporter() {
@@ -194,7 +192,11 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
 
     final formOk = _formKey.currentState?.validate() ?? false;
 
-    if (!formOk || !ref.read(ingestSmsReportProvider).allQuestionsAnswered) {
+    // The pin has no text box to validate: it is checked here, and the
+    // "Drop a pin" note shows because _attempted is set.
+    if (!formOk ||
+        !ref.read(ingestSmsReportProvider).allQuestionsAnswered ||
+        ref.read(ingestSmsReportProvider).location == null) {
       return;
     }
 
@@ -293,7 +295,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
       missing.add('the contact number');
     }
 
-    if (state.location == null) missing.add('the latitude and longitude');
+    if (state.location == null) missing.add('a pin on the map');
 
     final unanswered = state.guidance.where((g) => g.answer == null).length;
 
@@ -332,6 +334,19 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
         if (_contactController.text != next) _contactController.text = next;
       },
     );
+
+    // The map is the only way to set the location: whenever the pin is
+    // dropped, tapped, dragged, searched or typed in, the form follows.
+    ref.listen<LocationPickerState>(locationPickerProvider, (prev, next) {
+      final point = next.point;
+
+      if (point == null || prev?.point == point) return;
+
+      ref.read(ingestSmsReportProvider.notifier).setCoordinates(
+            point.latitude.toStringAsFixed(7),
+            point.longitude.toStringAsFixed(7),
+          );
+    });
 
     final busy = state.isSubmitting;
     final locked = state.isReporterRestricted;
@@ -470,7 +485,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _fieldHeader('Search by name or user ID (part of an ID works)'),
+          _fieldHeader('Search by reporter name'),
           TextFormField(
             controller: _reporterController,
             autofocus: state.reporterQuery.isEmpty,
@@ -478,7 +493,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
             // Enter picks the top suggestion, same as clicking it.
             onFieldSubmitted: (_) => vm.selectFirstSuggestion(),
             decoration: _decoration(
-              'Type a name or any part of a user ID',
+              'Type the reporter\'s name',
             ).copyWith(
               prefixIcon: const Icon(Icons.search, size: 18),
               suffixIcon: state.isSearching
@@ -523,17 +538,7 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
               ),
             ),
           const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(flex: 5, child: _readOnlyId(state)),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 4,
-                child: _contactField(state.isReporterRestricted),
-              ),
-            ],
-          ),
+          _contactField(state.isReporterRestricted),
           const SizedBox(height: 8),
           _reporterStatus(state),
         ],
@@ -594,12 +599,16 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
                 style:
                     const TextStyle(fontSize: 12.5, color: AppColors.text2),
                 children: [
+                  // The typed part is bold, so a partial match shows why
+                  // this account was suggested.
                   if (s.contactNumber.isNotEmpty)
-                    TextSpan(text: '${s.contactNumber}  •  '),
-                  // The typed part of the user ID is bold, so a partial
-                  // match shows why this account was suggested.
-                  ..._highlightMatch(s.uid, query),
-                  if (!s.isVerified) const TextSpan(text: '  •  UNVERIFIED'),
+                    ..._highlightMatch(s.contactNumber, query),
+                  if (!s.isVerified)
+                    TextSpan(
+                      text: s.contactNumber.isEmpty
+                          ? 'UNVERIFIED'
+                          : '  •  UNVERIFIED',
+                    ),
                 ],
               ),
               softWrap: true,
@@ -608,25 +617,6 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
           );
         },
       ),
-    );
-  }
-
-  Widget _readOnlyId(IngestSmsReportState state) {
-    final uid = state.matchedReporter?.uid ?? '';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _fieldHeader('User ID'),
-        TextFormField(
-          // Re-created when the linked account changes, so it shows the new ID.
-          key: ValueKey('uid-$uid'),
-          initialValue: uid,
-          readOnly: true,
-          decoration: _decoration('Filled when a reporter is selected')
-              .copyWith(fillColor: AppColors.dashBg),
-        ),
-      ],
     );
   }
 
@@ -886,66 +876,127 @@ class _IngestSmsReportDialogState extends ConsumerState<IngestSmsReportDialog> {
   }
 
   Widget _locationSection(IngestSmsReportState state) {
-    final vm = ref.read(ingestSmsReportProvider.notifier);
-    final locked = state.isReporterRestricted;
+    final picker = ref.watch(locationPickerProvider);
+    final station = ref.watch(stationLocationProvider);
 
-    const numberKeyboard =
-        TextInputType.numberWithOptions(decimal: true, signed: true);
-    // Commas and spaces are allowed so a "lat, lng" pair can be pasted into
-    // the first box; it is split into the two boxes straight away.
-    final numberFormat =
-        FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-+,;\s]'));
+    // Opens on the pin of a resumed draft, otherwise on the dispatcher's own
+    // station when it is known (the camera only moves there; no pin is
+    // dropped until the dispatcher chooses a spot).
+    final saved = state.location;
+    final start = saved != null
+        ? LatLng(saved.latitude, saved.longitude)
+        : (station.isReady ? station.position : null);
 
     return DialogSection(
       icon: Icons.place_outlined,
       title: 'Where Did It Happen?',
-      description: 'Enter the latitude and longitude. You can paste both '
-          'numbers together, like "15.1613559, 120.5914015", into the first '
-          'box.',
+      description: 'Search for the place, or click the map to drop a pin. '
+          'Drag the pin to fine-tune it. The map covers Angeles City only.',
+      trailing: TextButton.icon(
+        onPressed: _enterCoordinates,
+        icon: const Icon(Icons.pin_drop_outlined, size: 16),
+        label: const Text('Enter coordinates'),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 380,
+            child: LocationPickerMap(
+              initialPoint: start,
+              searchHint: 'Search a place or address',
+              restrictToAngelesCity: true,
+              // The SMS "Accuracy:" line, drawn as a circle around the pin.
+              accuracyMeters: state.accuracyMeters,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _pinReadout(state, picker),
+          if (_attempted && state.location == null)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: _StatusLine(
+                icon: Icon(Icons.error_outline,
+                    size: 16, color: AppColors.error),
+                text: 'Drop a pin on the map to mark where it happened.',
+                color: AppColors.error,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// What the pin currently points at: the address (when the lookup found
+  /// one) and the exact coordinates, selectable so they can be copied.
+  Widget _pinReadout(IngestSmsReportState state, LocationPickerState picker) {
+    final point = state.location;
+    final address = picker.isLookingUpAddress ? null : picker.address;
+
+    final String text;
+
+    if (point == null) {
+      text = 'No pin yet.';
+    } else {
+      final coordinates = '${point.latitude.toStringAsFixed(6)}, '
+          '${point.longitude.toStringAsFixed(6)}';
+
+      text = address == null || address.isEmpty
+          ? coordinates
+          : '$address\n$coordinates';
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.dashBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.border),
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _fieldHeader('Latitude'),
-                TextFormField(
-                  controller: _latitudeController,
-                  enabled: !locked,
-                  keyboardType: numberKeyboard,
-                  inputFormatters: [numberFormat],
-                  onChanged: _onLatitudeChanged,
-                  decoration: _decoration('15.1613559', locked: locked),
-                  validator: (v) => latitudeError(
-                    v ?? '',
-                    longitudeRaw: _longitudeController.text,
-                  ),
-                ),
-              ],
-            ),
+          Icon(
+            Icons.location_on,
+            size: 18,
+            color: point == null ? AppColors.text3 : AppColors.brand,
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _fieldHeader('Longitude'),
-                TextFormField(
-                  controller: _longitudeController,
-                  enabled: !locked,
-                  keyboardType: numberKeyboard,
-                  inputFormatters: [numberFormat],
-                  onChanged: vm.setLongitudeText,
-                  decoration: _decoration('120.5914015', locked: locked),
-                  validator: (v) => longitudeError(v ?? ''),
-                ),
-              ],
+            child: SelectableText(
+              text,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.35,
+                color: point == null ? AppColors.text3 : AppColors.text1,
+              ),
             ),
           ),
         ],
       ),
     );
+  }
+
+  /// For a point that arrives as numbers (the SMS text carries them): opens a
+  /// small box to paste or adjust "latitude, longitude". A valid point inside
+  /// Angeles City moves the pin and the camera; the listener in [build] then
+  /// copies it into the form.
+  Future<void> _enterCoordinates() async {
+    final current = ref.read(ingestSmsReportProvider).location;
+
+    final point = await showAppDialog<LatLng>(
+      context: context,
+      builder: (_) => _CoordinateEntryDialog(
+        initial: current == null
+            ? null
+            : LatLng(current.latitude, current.longitude),
+      ),
+    );
+
+    if (point == null || !mounted) return;
+
+    ref.read(locationPickerProvider.notifier).setPointFromCoordinates(point);
   }
 
   // ─── Pieces ──────────────────────────────────────────────────────────────
@@ -1164,8 +1215,6 @@ class _ConfirmDialog extends StatelessWidget {
               children: [
                 DialogField(label: 'Reporter', value: reporter, emphasize: true),
                 DialogField(label: 'Contact Number', value: contact),
-                if (match != null)
-                  DialogField(label: 'User ID', value: match.uid),
                 DialogField(
                   label: 'Type of Emergency',
                   value: type.label,
@@ -1311,6 +1360,118 @@ class _SameIncidentDialog extends StatelessWidget {
                 if (landmark.isNotEmpty)
                   DialogField(label: 'Nearby Landmark', value: landmark, wide: true),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Enter coordinates": one box for a "latitude, longitude" pair copied from
+/// the text message. Pops the [LatLng] when it is readable and inside Angeles
+/// City, otherwise explains what is wrong and stays open.
+class _CoordinateEntryDialog extends StatefulWidget {
+  /// The pin's current point, shown so it can be inspected and adjusted.
+  final LatLng? initial;
+
+  const _CoordinateEntryDialog({required this.initial});
+
+  @override
+  State<_CoordinateEntryDialog> createState() => _CoordinateEntryDialogState();
+}
+
+class _CoordinateEntryDialogState extends State<_CoordinateEntryDialog> {
+  late final TextEditingController _controller;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+
+    final point = widget.initial;
+
+    _controller = TextEditingController(
+      text: point == null
+          ? ''
+          : '${point.latitude.toStringAsFixed(7)}, '
+              '${point.longitude.toStringAsFixed(7)}',
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final pair = parseCoordinateEntry(_controller.text);
+
+    if (pair == null) {
+      setState(() => _error =
+          'Enter the latitude and longitude, like 15.1613559, 120.5914015');
+      return;
+    }
+
+    final point = LatLng(pair.latitude, pair.longitude);
+
+    if (!AngelesCityBounds.contains(point)) {
+      setState(() => _error = kOutsideAngelesCityMessage);
+      return;
+    }
+
+    Navigator.of(context).pop(point);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AppDialogShell(
+      title: 'Enter Coordinates',
+      subtitle: 'Paste the latitude and longitude from the text message.',
+      icon: Icons.pin_drop_outlined,
+      iconColor: AppColors.active,
+      size: AppDialogSize.standard,
+      onClose: () => Navigator.of(context).pop(),
+      actions: [
+        DialogButton.quiet(
+          label: 'Cancel',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        DialogButton(
+          label: 'Move Pin',
+          icon: Icons.check,
+          onPressed: _submit,
+        ),
+      ],
+      child: DialogSections(
+        children: [
+          DialogSection(
+            title: 'Latitude, Longitude',
+            child: TextField(
+              controller: _controller,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.\-+,;\s]')),
+              ],
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                hintText: '15.1613559, 120.5914015',
+                errorText: _error,
+                errorMaxLines: 3,
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
             ),
           ),
         ],

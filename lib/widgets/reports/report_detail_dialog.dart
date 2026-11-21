@@ -532,7 +532,6 @@ class ReportDetailDialog extends ConsumerWidget {
                     provided: reporterAddress.provided,
                   ),
                 ),
-                DialogField(label: 'User ID', value: report.userID, wide: true),
               ],
             ),
             if (snapshot != null) ...[

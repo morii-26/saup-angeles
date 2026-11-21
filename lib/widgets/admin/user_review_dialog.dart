@@ -268,15 +268,21 @@ class UserReviewDialog extends ConsumerWidget {
                     ],
                   ),
           ),
-          if (user.details.isNotEmpty ||
-              user.birthDate != null ||
-              user.createdAt != null ||
-              user.updatedAt != null)
-            DialogSection(
+          // Always shown: it holds the account's Active status.
+          DialogSection(
               title: 'Profile Details',
               icon: Icons.person_outline,
               child: DialogFieldGrid(
                 children: [
+                  DialogField(
+                    label: 'Active',
+                    valueWidget: _ActiveStatusChip(isActive: user.isActive),
+                  ),
+                  if (user.deactivatedAtLabel != null)
+                    DialogField(
+                      label: 'Deactivated On',
+                      value: user.deactivatedAtLabel!,
+                    ),
                   if (user.birthDateLabel != null)
                     DialogField(
                       label: 'Birth Date',
@@ -311,12 +317,54 @@ class UserReviewDialog extends ConsumerWidget {
                         ],
                       ),
                     ),
+                  if (user.legalAcceptedAtLabel != null)
+                    DialogField(
+                      label: 'Legal Terms Accepted',
+                      value: user.legalAcceptedAtLabel!,
+                    ),
+                  if (user.consentLastSentAtLabel != null)
+                    DialogField(
+                      label: 'Consent Email Last Sent',
+                      value: user.consentLastSentAtLabel!,
+                    ),
                   for (final e in user.details.entries)
                     DialogField(label: e.key, value: e.value),
                 ],
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Active" / "Not Active" pill for the account status. Green when the
+/// account can be used, red when it is deactivated.
+class _ActiveStatusChip extends StatelessWidget {
+  final bool isActive;
+
+  const _ActiveStatusChip({required this.isActive});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isActive ? AppColors.success : AppColors.error;
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          isActive ? 'Active' : 'Not Active',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: color,
+          ),
+        ),
       ),
     );
   }
