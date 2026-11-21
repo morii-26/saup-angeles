@@ -9,14 +9,20 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '/enum/emergency_type.dart';
 import '/enum/report_type.dart';
+import '/models/dispatch_note.dart';
 import '/models/report_attachment_model.dart';
+import '/models/report_follow_up.dart';
 import '/models/report_model.dart';
 import '/models/responder_attachment.dart';
 import '/models/responder_note.dart';
+import '/models/reporter_snapshot.dart';
 import '/models/response_model.dart';
 import '/models/user_model.dart';
+import '/utils/report_origin.dart';
 import '/utils/report_priority_style.dart';
+import '/utils/duplicate_report_finder.dart' show kClusterRadiusMeters;
 import '/utils/response_time.dart';
+import '/utils/walk_in_report_helpers.dart' show anonymousWalkInName;
 import 'pdf_download.dart';
 import 'pdf_image_loader.dart';
 
@@ -383,26 +389,158 @@ class ReportPdfService {
       ),
       header: (context) => _header(report, generatedAt),
       footer: (context) => _footer(context, exportedBy),
-      build: (context) => [
-        _title(report),
-        _summary(data),
-        _locationSection(data),
-        _peopleSection(report, data.reporterName),
-        _narrativeSection(report),
-        _guidanceSection(report),
-        _servicesSection(data),
-        _notesSection(data),
-        ..._attachmentSections(
-          title: 'Reporter attachments',
-          emptyText: 'The reporter did not attach any files.',
-          files: data.reporterFiles,
+      build: (context) {
+        final t = _templateOf(report);
+
+        return [
+          _title(report, t),
+          _templateBanner(t),
+          if (report.isPrank) _prankBanner(report),
+          _summary(data, t),
+          _locationSection(data),
+          _reporterSection(data, t),
+          ..._corroborationSections(report),
+          if (t.showGuidance(report)) _guidanceSection(report, t),
+          if (t.showNarrative(report)) _narrativeSection(report, t),
+          if (report.suspectDescription.trim().isNotEmpty)
+            _suspectSection(report),
+          if (t.showVictims) _victimsSection(report),
+          _servicesSection(data),
+          _dispatchInstructionsSection(data),
+          _notesSection(data),
+          if (t.showReporterFiles || data.reporterFiles.isNotEmpty)
+            ..._attachmentSections(
+              title: 'Reporter attachments',
+              emptyText: 'The reporter did not attach any files.',
+              files: data.reporterFiles,
+            ),
+          ..._attachmentSections(
+            title: 'Responder attachments',
+            emptyText: 'No responder uploaded any files.',
+            files: data.responderFiles,
+          ),
+        ];
+      },
+    );
+  }
+
+  // ─── Report-type template ───────────────────────────────────────────────
+
+  /// Which of the five report types this PDF follows. An older SMS report
+  /// was filed as preCallGuidance with source 'sms', so the stored source is
+  /// checked as well (same rule as the dialog and the table).
+  static _ReportTemplate _templateOf(ReportModel report) {
+    final kind = isSmsReportOrigin(source: report.source, type: report.reportType)
+        ? ReportType.sms
+        : report.reportType;
+
+    switch (kind) {
+      case ReportType.normal:
+        return const _ReportTemplate(
+          kind: ReportType.normal,
+          label: 'Normal report',
+          filedHow: 'Reporter, through the mobile app (full form)',
+          blurb: 'Filed by the reporter in the app with the full form: '
+              'description, people affected and photos or videos.',
+          color: PdfColor.fromInt(0xFF2563EB),
+        );
+      case ReportType.preCallGuidance:
+        return const _ReportTemplate(
+          kind: ReportType.preCallGuidance,
+          label: 'Pre-call guidance',
+          filedHow: 'Reporter, through the mobile app (safety questions)',
+          blurb: 'Filed in the app after the reporter answered the '
+              'pre-call safety questions. The answers below decided the '
+              'priority and which services were alerted.',
+          color: PdfColor.fromInt(0xFF7C3AED),
+        );
+      case ReportType.quick:
+        return const _ReportTemplate(
+          kind: ReportType.quick,
+          label: 'Quick report',
+          filedHow: 'Reporter, through the mobile app (quick report)',
+          blurb: 'Filed in the app with the fewest steps. Details can be '
+              'thin: rely on the location, landmark and any attachments.',
+          color: PdfColor.fromInt(0xFFB45309),
+        );
+      case ReportType.sms:
+        return const _ReportTemplate(
+          kind: ReportType.sms,
+          label: 'SMS report',
+          filedHow: 'Dispatcher, from a text message (Log SMS Report)',
+          blurb: 'Logged by a dispatcher from a text message. The reporter '
+              'is a guest, there is no written description, and no files '
+              'can be attached. Context comes from the landmark and the '
+              'safety answers.',
+          color: PdfColor.fromInt(0xFF0369A1),
+          reporterIsGuest: true,
+          createdLabel: 'Logged by dispatcher',
+        );
+      case ReportType.walkIn:
+        return const _ReportTemplate(
+          kind: ReportType.walkIn,
+          label: 'Walk-in report',
+          filedHow: 'Dispatcher, for a person at the station (Log Walk-in)',
+          blurb: 'Filed by a dispatcher for a person who reported in '
+              'person at the station. The reporter is a guest, and no '
+              'safety questions or files are recorded.',
+          color: PdfColor.fromInt(0xFF0F766E),
+          reporterIsGuest: true,
+          createdLabel: 'Logged by dispatcher',
+        );
+    }
+  }
+
+  static pw.Widget _templateBanner(_ReportTemplate t) {
+    return pw.Container(
+      width: double.infinity,
+      margin: const pw.EdgeInsets.only(top: 6),
+      padding: const pw.EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: pw.BoxDecoration(
+        color: _panel,
+        border: pw.Border(left: pw.BorderSide(color: t.color, width: 3)),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            t.label.toUpperCase(),
+            style: pw.TextStyle(
+              color: t.color,
+              fontSize: 9,
+              fontWeight: pw.FontWeight.bold,
+              letterSpacing: 0.8,
+            ),
+          ),
+          pw.SizedBox(height: 2),
+          pw.Text(
+            t.blurb,
+            style: const pw.TextStyle(color: _ink, fontSize: 9, lineSpacing: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _prankBanner(ReportModel report) {
+    return pw.Container(
+      width: double.infinity,
+      margin: const pw.EdgeInsets.only(top: 6),
+      padding: const pw.EdgeInsets.all(8),
+      decoration: pw.BoxDecoration(
+        border: pw.Border.all(color: _brand, width: 1),
+        borderRadius: pw.BorderRadius.circular(4),
+      ),
+      child: pw.Text(
+        'FLAGGED AS A PRANK REPORT'
+        '${report.prankFlaggedAt == null ? '' : ' on ${_formatDate(report.prankFlaggedAt!)}'}'
+        '. Treat the details below with care.',
+        style: pw.TextStyle(
+          color: _brand,
+          fontSize: 9,
+          fontWeight: pw.FontWeight.bold,
         ),
-        ..._attachmentSections(
-          title: 'Responder attachments',
-          emptyText: 'No responder uploaded any files.',
-          files: data.responderFiles,
-        ),
-      ],
+      ),
     );
   }
 
@@ -591,12 +729,12 @@ class ReportPdfService {
 
   // ─── Sections ───────────────────────────────────────────────────────────
 
-  static pw.Widget _title(ReportModel report) {
+  static pw.Widget _title(ReportModel report, _ReportTemplate t) {
     return pw.Column(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
         pw.Text(
-          'OFFICIAL INCIDENT REPORT',
+          'OFFICIAL INCIDENT REPORT  |  ${t.label.toUpperCase()}',
           style: pw.TextStyle(
             color: _muted,
             fontSize: 9,
@@ -621,7 +759,7 @@ class ReportPdfService {
     );
   }
 
-  static pw.Widget _summary(_ReportPdfData data) {
+  static pw.Widget _summary(_ReportPdfData data, _ReportTemplate t) {
     final report = data.report;
     final fileCount = data.reporterFiles.length + data.responderFiles.length;
     final overall = report.overallStatus;
@@ -638,21 +776,39 @@ class ReportPdfService {
       child: pw.Column(
         children: [
           _row('Incident type', _departmentLabel(report.emergencyType)),
-          _row('Report type', report.reportType.label),
+          _row('Report type', t.label),
+          _row('How it was filed', t.filedHow),
           if (report.emergencyType == EmergencyType.police &&
               report.policeConcernType != null)
-            _row('Concern type', _humanize(report.policeConcernType!.name)),
+            _row(
+              'Concern type',
+              '${_humanize(report.policeConcernType!.name)} (non-emergency)',
+            ),
           if (report.emergencyType == EmergencyType.fire &&
               report.fireType != null)
             _row('Fire type', report.fireType!.label),
+          if (report.secondaryServices.isNotEmpty)
+            _row(
+              'Also alerted',
+              report.secondaryServices.map(_departmentLabel).join(', '),
+            ),
           _row('Priority', priorityLabel(report.priority)),
           _row('Status', _humanize(report.status.name)),
           if (overall != null && overall != report.status)
             _row('Overall incident status', _humanize(overall.name)),
-          _row('Created', _formatDate(report.createdAt)),
+          _row(t.createdLabel, _formatDate(report.createdAt)),
           if (report.reportedAt != null)
-            _row('SMS sent', _formatDate(report.reportedAt!)),
+            _row('SMS sent by reporter', _formatDate(report.reportedAt!)),
           _row('Resolved', _formatOptional(report.resolvedAt)),
+          if (report.isPrank)
+            _row(
+              'Prank flag',
+              report.prankFlaggedAt == null
+                  ? 'Flagged as a prank'
+                  : 'Flagged as a prank on ${_formatDate(report.prankFlaggedAt!)}',
+            ),
+          if (report.isUnrouted)
+            _row('Routing', 'Not routed - no active station of this type'),
           _row('Attachments', '$fileCount file(s) on record'),
         ],
       ),
@@ -749,18 +905,178 @@ class ReportPdfService {
     ], keepTogether: true);
   }
 
-  static pw.Widget _peopleSection(ReportModel report, String reporterName) {
-    return _section('Reporter and victim details', [
-      _row('Reporter', reporterName),
-      _row('Reporter user ID', _orDash(report.userID)),
-      if (report.suspectDescription.trim().isNotEmpty)
-        _row('Suspect', report.suspectDescription.trim()),
+  /// Who reported it. Every type shows the reporter and contact number; the
+  /// rest depends on how the report was filed (app account snapshot, SMS
+  /// guest, or a walk-in at the counter).
+  static pw.Widget _reporterSection(_ReportPdfData data, _ReportTemplate t) {
+    final report = data.report;
+    final snapshot = report.reporterSnapshot;
+    final contact = report.reporterContactNumber.trim();
+
+    return _section('Reporter details', [
+      _row('Reporter', data.reporterName),
+      _row('Contact number', contact.isEmpty ? 'Not provided' : contact),
+      if (t.reporterIsGuest)
+        _row('Account', 'Guest - no app account')
+      else ...[
+        _row('Reporter user ID', _orDash(report.userID)),
+        _row(
+          'Registered address',
+          (snapshot?.address.trim().isNotEmpty ?? false)
+              ? snapshot!.address.trim()
+              : 'Not saved on this report',
+        ),
+      ],
+      if (report.reportType == ReportType.walkIn &&
+          data.reporterName == anonymousWalkInName)
+        _row('Note', 'The person at the counter declined to give details.'),
+      if (snapshot != null)
+        pw.Padding(
+          padding: const pw.EdgeInsets.only(top: 4),
+          child: pw.Text(
+            _snapshotNote(snapshot),
+            style: const pw.TextStyle(color: _muted, fontSize: 8),
+          ),
+        ),
+    ], keepTogether: true);
+  }
+
+  static String _snapshotNote(ReporterSnapshot snapshot) {
+    final edited = snapshot.profileUpdatedAt;
+    final at = edited ?? snapshot.verifiedAt;
+    final when = at == null ? '' : ' on ${_formatDate(at)}';
+
+    final lead = snapshot.isCreationCapture
+        ? 'Details saved from the reporter\'s profile when this report was '
+            'filed (profile last updated$when).'
+        : edited != null
+            ? 'Details saved from the reporter\'s updated profile$when.'
+            : 'Details saved from the verified profile$when.';
+
+    return '$lead Later profile edits do not change this report.';
+  }
+
+  /// Other people who reported the same incident, and repeat reports from the
+  /// same reporter that were folded into this one.
+  static List<pw.Widget> _corroborationSections(ReportModel report) {
+    if (!report.isCorroborated &&
+        !report.hasFollowUps &&
+        report.sameIncidentAs == null &&
+        !report.confirmedNewIncident) {
+      return const [];
+    }
+
+    final others = report.nearbyReportCount;
+
+    return [
+      _section(
+        report.isCorroborated
+            ? '${report.peopleReporting} people reported this'
+            : 'Follow-up reports',
+        [
+          if (report.isCorroborated)
+            pw.Text(
+              '$others other ${others == 1 ? 'person' : 'people'} reported '
+              'the same kind of emergency within '
+              '${kClusterRadiusMeters.round()} m in the last hour. Each is '
+              'counted once; flagged accounts and prank reports are not '
+              'counted.',
+              style: const pw.TextStyle(color: _ink, fontSize: 9, lineSpacing: 2),
+            ),
+          if (report.sameIncidentAs != null)
+            _row('Reporter said', 'Same incident as ${report.sameIncidentAs}'),
+          if (report.confirmedNewIncident)
+            _row('Reporter said', 'This is a new incident'),
+          if (report.hasFollowUps) ...[
+            pw.SizedBox(height: 4),
+            pw.Text(
+              'More details from the same reporter (${report.followUps.length})',
+              style: pw.TextStyle(
+                color: _muted,
+                fontSize: 9,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            for (final f in report.followUps) _followUpBlock(f),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  static pw.Widget _followUpBlock(ReportFollowUp f) {
+    final head = [
+      if (f.referenceNumber.isNotEmpty) f.referenceNumber,
+      f.reportType.label,
+      if (f.createdAt != null) _formatDate(f.createdAt!),
+      if (f.priority != null) '${_humanize(f.priority!)} priority',
+    ].join('  |  ');
+
+    return pw.Container(
+      width: double.infinity,
+      margin: const pw.EdgeInsets.only(top: 6),
+      padding: const pw.EdgeInsets.all(8),
+      decoration: pw.BoxDecoration(
+        color: _panel,
+        border: pw.Border.all(color: _line),
+        borderRadius: pw.BorderRadius.circular(4),
+      ),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Text(
+            head,
+            style: pw.TextStyle(
+              color: _ink,
+              fontSize: 9,
+              fontWeight: pw.FontWeight.bold,
+            ),
+          ),
+          if (f.locationDescription.trim().isNotEmpty)
+            pw.Text('Landmark: ${f.locationDescription.trim()}',
+                style: const pw.TextStyle(color: _ink, fontSize: 9)),
+          if (f.description.trim().isNotEmpty)
+            pw.Text(f.description.trim(),
+                style: const pw.TextStyle(color: _ink, fontSize: 9)),
+          if (f.additionalInformation.trim().isNotEmpty)
+            pw.Text(f.additionalInformation.trim(),
+                style: const pw.TextStyle(color: _ink, fontSize: 9)),
+          if (!f.hasDetails)
+            pw.Text('No written details.',
+                style: const pw.TextStyle(color: _muted, fontSize: 9)),
+          if (f.victimCount > 0)
+            pw.Text('People affected listed: ${f.victimCount}',
+                style: const pw.TextStyle(color: _muted, fontSize: 8.5)),
+          if (f.secondaryServices.isNotEmpty)
+            pw.Text(
+              'Also alerted: ${f.secondaryServices.map(_departmentLabel).join(', ')}',
+              style: const pw.TextStyle(color: _muted, fontSize: 8.5),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static pw.Widget _suspectSection(ReportModel report) {
+    return _section('Suspect information', [
+      pw.Text(
+        report.suspectDescription.trim(),
+        style: const pw.TextStyle(color: _ink, fontSize: 10, lineSpacing: 2),
+      ),
+    ]);
+  }
+
+  static pw.Widget _victimsSection(ReportModel report) {
+    return _section('People affected (${report.victims.length})', [
       if (report.victims.isEmpty)
-        _row('Victims', 'None recorded')
+        pw.Text(
+          'No people affected were recorded.',
+          style: const pw.TextStyle(color: _muted, fontSize: 9),
+        )
       else
         for (var i = 0; i < report.victims.length; i++)
           _block(
-            'Victim ${i + 1}',
+            'Person ${i + 1}',
             report.victims[i] is Map
                 ? Map<String, dynamic>.from(report.victims[i] as Map)
                 : {'victim': report.victims[i]},
@@ -768,8 +1084,11 @@ class ReportPdfService {
     ]);
   }
 
-  static pw.Widget _narrativeSection(ReportModel report) {
-    return _section('Description and notes', [
+  static pw.Widget _narrativeSection(ReportModel report, _ReportTemplate t) {
+    final description = report.description.trim();
+    final notes = report.additionalInformation.trim();
+
+    return _section(t.narrativeTitle, [
       pw.Text(
         'Description',
         style: pw.TextStyle(
@@ -780,33 +1099,39 @@ class ReportPdfService {
       ),
       pw.SizedBox(height: 3),
       pw.Text(
-        report.description.trim().isEmpty ? '-' : report.description.trim(),
-        style: const pw.TextStyle(color: _ink, fontSize: 10, lineSpacing: 2),
-      ),
-      pw.SizedBox(height: 10),
-      pw.Text(
-        'Additional notes',
+        description.isEmpty ? t.emptyDescription : description,
         style: pw.TextStyle(
-          color: _muted,
-          fontSize: 9,
-          fontWeight: pw.FontWeight.bold,
+          color: description.isEmpty ? _muted : _ink,
+          fontSize: 10,
+          lineSpacing: 2,
         ),
       ),
-      pw.SizedBox(height: 3),
-      pw.Text(
-        report.additionalInformation.trim().isEmpty
-            ? '-'
-            : report.additionalInformation.trim(),
-        style: const pw.TextStyle(color: _ink, fontSize: 10, lineSpacing: 2),
-      ),
+      if (notes.isNotEmpty) ...[
+        pw.SizedBox(height: 10),
+        pw.Text(
+          'Extra notes from the reporter',
+          style: pw.TextStyle(
+            color: _muted,
+            fontSize: 9,
+            fontWeight: pw.FontWeight.bold,
+          ),
+        ),
+        pw.SizedBox(height: 3),
+        pw.Text(
+          notes,
+          style: const pw.TextStyle(color: _ink, fontSize: 10, lineSpacing: 2),
+        ),
+      ],
     ]);
   }
 
-  static pw.Widget _guidanceSection(ReportModel report) {
+  static pw.Widget _guidanceSection(ReportModel report, _ReportTemplate t) {
     if (report.guidanceAnswers.isEmpty) {
       return _section('Pre-call guidance answers', [
         pw.Text(
-          'No guidance questions were answered for this report.',
+          t.kind == ReportType.sms
+              ? 'No safety questions were recorded for this SMS report.'
+              : 'No guidance questions were answered for this report.',
           style: const pw.TextStyle(color: _muted, fontSize: 9),
         ),
       ], keepTogether: true);
@@ -1008,6 +1333,68 @@ class ReportPdfService {
         ],
       ),
     );
+  }
+
+  // ─── Dispatcher instructions ────────────────────────────────────────────
+
+  static pw.Widget _dispatchInstructionsSection(_ReportPdfData data) {
+    final rows = <({DispatchNote note, EmergencyType service})>[
+      for (final r in data.responses)
+        for (final n in r.dispatchInstructions) (note: n, service: r.serviceType),
+    ]..sort((a, b) {
+        final x = a.note.createdAt;
+        final y = b.note.createdAt;
+        if (x == null && y == null) return 0;
+        if (x == null) return 1;
+        if (y == null) return -1;
+        return x.compareTo(y);
+      });
+
+    final multi = data.responses.length > 1;
+
+    return _section('Dispatcher instructions', [
+      if (rows.isEmpty)
+        pw.Text(
+          'No dispatch instructions were written.',
+          style: const pw.TextStyle(color: _muted, fontSize: 9),
+        )
+      else
+        pw.Table(
+          border: pw.TableBorder.all(color: _line),
+          columnWidths: {
+            0: const pw.FlexColumnWidth(2.3),
+            1: const pw.FlexColumnWidth(1.8),
+            2: const pw.FlexColumnWidth(1.8),
+            if (multi) 3: const pw.FlexColumnWidth(1.1),
+            (multi ? 4 : 3): const pw.FlexColumnWidth(4.5),
+          },
+          children: [
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: _panel),
+              children: [
+                _cell('Date and time', bold: true),
+                _cell('Written by', bold: true),
+                _cell('For responder', bold: true),
+                if (multi) _cell('Service', bold: true),
+                _cell('Instruction', bold: true),
+              ],
+            ),
+            for (final row in rows)
+              pw.TableRow(
+                verticalAlignment: pw.TableCellVerticalAlignment.top,
+                children: [
+                  _cell(row.note.createdAt == null
+                      ? '-'
+                      : _formatDate(row.note.createdAt!)),
+                  _cell(_orDash(row.note.authorName)),
+                  _cell(_orDash(row.note.responderName)),
+                  if (multi) _cell(_departmentLabel(row.service)),
+                  _cell(_truncate(row.note.text, _maxNoteChars)),
+                ],
+              ),
+          ],
+        ),
+    ]);
   }
 
   // ─── Responder notes log ────────────────────────────────────────────────
@@ -1644,4 +2031,59 @@ class _ServiceView {
     this.updatedAt,
     required this.detailed,
   });
+}
+
+/// What one report type shows in the PDF. Keep in step with the detail
+/// dialog (report_detail_dialog.dart) and ReportType.
+class _ReportTemplate {
+  final ReportType kind;
+  final String label;
+  final String filedHow;
+  final String blurb;
+  final PdfColor color;
+  final bool reporterIsGuest;
+  final String createdLabel;
+
+  const _ReportTemplate({
+    required this.kind,
+    required this.label,
+    required this.filedHow,
+    required this.blurb,
+    required this.color,
+    this.reporterIsGuest = false,
+    this.createdLabel = 'Created',
+  });
+
+  /// The safety questions: always for pre-call and SMS (an empty list is
+  /// worth saying), otherwise only when the report has answers.
+  bool showGuidance(ReportModel report) =>
+      kind == ReportType.preCallGuidance ||
+      kind == ReportType.sms ||
+      report.guidanceAnswers.isNotEmpty;
+
+  /// SMS reports carry no written description (the dialog hides the card
+  /// too); every other type always shows it.
+  bool showNarrative(ReportModel report) =>
+      kind != ReportType.sms ||
+      report.description.trim().isNotEmpty ||
+      report.additionalInformation.trim().isNotEmpty;
+
+  /// People affected come from the app forms only.
+  bool get showVictims =>
+      kind == ReportType.normal ||
+      kind == ReportType.preCallGuidance ||
+      kind == ReportType.quick;
+
+  /// Only the app can attach photos, videos or audio.
+  bool get showReporterFiles => showVictims;
+
+  String get narrativeTitle => switch (kind) {
+        ReportType.walkIn => 'What the person reported',
+        _ => 'Description and notes',
+      };
+
+  String get emptyDescription => switch (kind) {
+        ReportType.quick => 'A quick report: no description was written.',
+        _ => 'The reporter did not write a description.',
+      };
 }
