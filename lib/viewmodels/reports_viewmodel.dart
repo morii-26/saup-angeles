@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 
 import '/repositories/firestore_reporter_repository.dart';
 import '/repositories/reporter_repository.dart';
-import '/enum/emergency_type.dart';
 import '/enum/fire_type.dart';
 import '/enum/report_status.dart';
 import '/models/forward_report_result.dart';

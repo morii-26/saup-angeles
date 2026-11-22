@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '/utils/app_colors.dart';
 import '/widgets/dispatch/dispatch_action.dart';
 import '/widgets/dispatch/responder_summary_card.dart';
 import '/widgets/dispatch/responder_table.dart';
@@ -191,4 +190,4 @@ class _DispatchViewState extends ConsumerState<DispatchView> {
       ),
     );
   }
-}
+}

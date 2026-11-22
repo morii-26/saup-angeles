@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '/utils/epoch_millis.dart';
 
 import '/enum/emergency_type.dart';

@@ -741,4 +741,4 @@ class _ResponderDataTable extends ConsumerWidget {
       ),
     );
   }
-}
+}

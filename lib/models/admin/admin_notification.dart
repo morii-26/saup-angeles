@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '/utils/epoch_millis.dart';
 
 /// Why an account arrived in the verification queue. The `code` strings are

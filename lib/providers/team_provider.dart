@@ -7,7 +7,6 @@ import '/viewmodels/team_viewmodel.dart';
 import 'allowed_roles_provider.dart';
 import 'auth_provider.dart';
 import 'dispatch_provider.dart';
-import 'team_repository_provider.dart';
 
 export 'team_repository_provider.dart';
 

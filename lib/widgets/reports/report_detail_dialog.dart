@@ -17,7 +17,6 @@ import '/models/report_model.dart';
 import '/models/reporter_account.dart';
 import '/models/reporter_snapshot.dart';
 import '/models/service_status_summary.dart';
-import '/models/response_model.dart';
 import '/repositories/responder_assignment_repository.dart'
     show ResponderUnavailableException;
 import '/utils/app_colors.dart';

@@ -369,7 +369,7 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
           else
             Tooltip(
               message: canLead
-                  ? 'Make ${responder!.fullName} the team leader'
+                  ? 'Make ${responder.fullName} the team leader'
                   : 'Only an active responder marked as Team Leader can lead '
                       'a team. Edit the responder to turn it on.',
               child: TextButton.icon(
@@ -377,7 +377,7 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
                     ? null
                     : () => _run(
                           () => vm.setTeamLeader(team.id, memberId),
-                          success: '${responder!.fullName} now leads '
+                          success: '${responder.fullName} now leads '
                               '${team.teamName}.',
                         ),
                 icon: const Icon(Icons.military_tech_outlined, size: 16),
@@ -398,14 +398,14 @@ class _TeamRosterDialogState extends ConsumerState<TeamRosterDialog> {
           else if (!isLeader)
             Tooltip(
               message: canSub
-                  ? 'Make ${responder!.fullName} the sub leader'
+                  ? 'Make ${responder.fullName} the sub leader'
                   : 'Only an active member can be the sub leader.',
               child: TextButton.icon(
                 onPressed: busy || !canSub
                     ? null
                     : () => _run(
                           () => vm.setSubLeader(team.id, memberId),
-                          success: '${responder!.fullName} is now the sub '
+                          success: '${responder.fullName} is now the sub '
                               'leader of ${team.teamName}.',
                         ),
                 icon: const Icon(Icons.shield_outlined, size: 16),
