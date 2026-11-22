@@ -45,6 +45,7 @@
 "use strict";
 
 const readline = require("readline");
+const {adminHasPrivilege} = require("./admin_privileges");
 const crypto = require("crypto");
 const {once} = require("events");
 
@@ -246,7 +247,9 @@ async function resolveCaller(db, request) {
 
   const adminSnap = await db.collection("superAdmins").doc(uid).get();
 
-  if (adminSnap.exists && adminSnap.data().role === "superAdmin") {
+  // The primary Super Admin, or a sub-role account holding "backups". A
+  // backup holds reports and audit logs, so that privilege includes them.
+  if (adminSnap.exists && adminHasPrivilege(adminSnap.data(), "backups")) {
     return {
       kind: "superAdmin",
       uid,

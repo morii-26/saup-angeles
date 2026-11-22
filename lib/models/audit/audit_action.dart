@@ -13,7 +13,8 @@ import 'audit_constants.dart';
 ///    responderCreated, userVerified, emergencyServiceCreated,
 ///    reportPrankFlagged, reportPrankUnflagged, userDeactivated,
 ///    userReactivated, responseDelegationChanged (the team leader flips a
-///    sub leader switch), responderMedicalInfoViewed
+///    sub leader switch), responderMedicalInfoViewed, subAdminCreated,
+///    subAdminPrivilegesUpdated, subAdminRemoved, subAdminCredentialsResent
 ///  * mobile app: the first block
 enum AuditAction {
   // --- Existing mobile actions ---
@@ -211,6 +212,31 @@ enum AuditAction {
   AuditCategory.userManagement,
   'Dispatcher deleted',
 ),
+
+  // Super Admin sub-role accounts (written by the createSubAdmin,
+  // updateSubAdminPrivileges and removeSubAdmin Cloud Functions). metadata:
+  // actorName, fullName, loginCode, privileges (previousPrivileges on an
+  // update, authDeleted on a removal).
+  subAdminCreated(
+    'admin.sub_role_created',
+    AuditCategory.userManagement,
+    'Sub-role account created',
+  ),
+  subAdminPrivilegesUpdated(
+    'admin.sub_role_privileges_updated',
+    AuditCategory.userManagement,
+    'Sub-role privileges changed',
+  ),
+  subAdminRemoved(
+    'admin.sub_role_removed',
+    AuditCategory.userManagement,
+    'Sub-role account removed',
+  ),
+  subAdminCredentialsResent(
+    'admin.sub_role_credentials_resent',
+    AuditCategory.userManagement,
+    'Sub-role sign-in email resent',
+  ),
 
   // Written by the setReportPrankFlag Cloud Function.
   userDeactivated(

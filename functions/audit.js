@@ -60,6 +60,15 @@ const AuditAction = Object.freeze({
   USER_DEACTIVATED: "user.deactivated",
   USER_REACTIVATED: "user.reactivated",
 
+  // Super Admin sub-role accounts (sub_admins.js). category: user_management.
+  // metadata: actorName, fullName, loginCode, privileges (and, for an update,
+  // previousPrivileges).
+  SUB_ADMIN_CREATED: "admin.sub_role_created",
+  SUB_ADMIN_PRIVILEGES_UPDATED: "admin.sub_role_privileges_updated",
+  SUB_ADMIN_REMOVED: "admin.sub_role_removed",
+  // metadata: actorName, fullName, loginCode, emailSent.
+  SUB_ADMIN_CREDENTIALS_RESENT: "admin.sub_role_credentials_resent",
+
   // Backup and restore (backup.js)
   BACKUP_CREATED: "backup.created",
   BACKUP_RESTORED: "backup.restored",
@@ -139,8 +148,13 @@ async function resolveActor(uid, db = getFirestore()) {
     if (snapshot.exists) {
       const data = snapshot.data() || {};
 
-      // A superAdmins document only counts with role "superAdmin".
-      if (collection === "superAdmins" && data.role !== "superAdmin") {
+      // A superAdmins document only counts with role "superAdmin" or
+      // "superAdminSub" (a sub-role account, logged as a Super Admin actor).
+      if (
+        collection === "superAdmins" &&
+        data.role !== "superAdmin" &&
+        data.role !== "superAdminSub"
+      ) {
         continue;
       }
 

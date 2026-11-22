@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/enum/emergency_type.dart';
 import '/enum/report_status.dart';
+import '/models/admin/admin_privilege.dart';
 import '/models/report_model.dart';
+import '/providers/admin/admin_access_provider.dart';
 import '/providers/admin/dispatcher_admin_provider.dart';
 import '/providers/admin/emergency_service_provider.dart';
 import '/providers/admin/global_report_provider.dart';
@@ -25,12 +27,23 @@ class SuperAdminOverviewView extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // A sub-role account sees only the parts its privileges cover: the
+    // stations and dispatcher list are open to every signed-in account, but
+    // citizen accounts and reports are read only with the matching
+    // privilege, so those streams are opened only then.
+    final access = ref.watch(adminAccessProvider);
+    final canReports =
+        access.can(AdminPrivilege.allReports) ||
+        access.can(AdminPrivilege.globalMap);
+    final canVerify = access.can(AdminPrivilege.verifyUsers);
+
     final dispatchers = ref.watch(dispatcherAccountsProvider).value;
     final services = ref.watch(emergencyServicesProvider).value;
     // The verification queue (set-up accounts only), so this count matches
     // the User Verification table.
-    final citizens = ref.watch(verificationQueueUsersProvider).value;
-    final reports = ref.watch(globalReportsProvider).value;
+    final citizens =
+        canVerify ? ref.watch(verificationQueueUsersProvider).value : null;
+    final reports = canReports ? ref.watch(globalReportsProvider).value : null;
 
     final activeStations = services?.where((s) => s.isActive).length;
     final pendingVerification = citizens?.where((u) => !u.isVerified && !u.isRejected).length;
@@ -44,6 +57,7 @@ class SuperAdminOverviewView extends ConsumerWidget {
         children: [
           DashboardStatRow(
             cards: [
+              if (canReports)
               DashboardStatCard(
                 icon: Icons.emergency_rounded,
                 iconBg: AppColors.priorityHighBg,
@@ -52,6 +66,7 @@ class SuperAdminOverviewView extends ConsumerWidget {
                 label: 'Active Reports',
                 note: 'Across Police, Fire and Medical',
               ),
+              if (access.can(AdminPrivilege.dispatcherAccounts))
               DashboardStatCard(
                 icon: Icons.badge_outlined,
                 iconBg: AppColors.infoBg,
@@ -68,6 +83,7 @@ class SuperAdminOverviewView extends ConsumerWidget {
                 label: 'Active Stations',
                 note: services == null ? '' : 'Of ${services.length} total',
               ),
+              if (canVerify)
               DashboardStatCard(
                 icon: Icons.verified_user_outlined,
                 iconBg: AppColors.priorityMediumBg,
@@ -85,6 +101,15 @@ class SuperAdminOverviewView extends ConsumerWidget {
           // narrow window.
           LayoutBuilder(
             builder: (context, constraints) {
+              final stations = StationStatusCard(
+                stations: services,
+                dispatchers: dispatchers,
+              );
+
+              // Response times come from reports: without that privilege the
+              // station card simply takes the whole row.
+              if (!canReports) return stations;
+
               final responseTime = ResponseTimeCard(
                 frame: ref.watch(responseTimeFrameProvider),
                 onFrameChanged: (frame) =>
@@ -92,10 +117,6 @@ class SuperAdminOverviewView extends ConsumerWidget {
                 buckets: ref.watch(globalResponseTimeSeriesProvider),
                 subtitle: 'All departments, dispatch to completion',
                 fillHeight: constraints.maxWidth >= 900,
-              );
-              final stations = StationStatusCard(
-                stations: services,
-                dispatchers: dispatchers,
               );
 
               if (constraints.maxWidth < 900) {
@@ -120,8 +141,10 @@ class SuperAdminOverviewView extends ConsumerWidget {
               );
             },
           ),
-          const SizedBox(height: 24),
-          _ReportsByDepartment(reports: reports),
+          if (canReports) ...[
+            const SizedBox(height: 24),
+            _ReportsByDepartment(reports: reports),
+          ],
           const SizedBox(height: 28),
         ],
       ),

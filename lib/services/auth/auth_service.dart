@@ -67,10 +67,12 @@ class AuthService {
 
     final admin = AdminModel.fromMap(doc.data()!, doc.id);
 
-    // A document without the right role is not a Super Admin. This mirrors
-    // isSuperAdmin() in firestore.rules, so the UI never opens a dashboard
+    // A document without one of the two admin roles is not a Super Admin
+    // account: the primary (kSuperAdminRole) or a sub-role account
+    // (kSuperAdminSubRole, whose tabs follow its privileges). This mirrors
+    // isAnyAdmin() in firestore.rules, so the UI never opens a dashboard
     // whose data the rules would then refuse.
-    if (admin.role != kSuperAdminRole) {
+    if (!admin.isPrimary && !admin.isSubRole) {
       return null;
     }
 

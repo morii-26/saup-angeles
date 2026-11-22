@@ -489,8 +489,21 @@ service cloud.firestore {
     // All of it is written only by the Cloud Functions in security.js,
     // succession.js and bootstrap.js. The owner can read their own document,
     // which is all the dashboard needs, and still nobody can write it.
+    //
+    // NEW [sub-roles]: the same collection also holds the Super Admin SUB-ROLE
+    // accounts (role == 'superAdminSub', with a `privileges` list), created,
+    // changed and removed only by the createSubAdmin, updateSubAdminPrivileges
+    // and removeSubAdmin Cloud Functions. The primary Super Admin may read
+    // those documents (the Admin Accounts tab lists them) and ONLY those: the
+    // `role` check keeps every other Super Admin document, with its recovery
+    // contact and handover state, private to its owner. isSuperAdmin() is
+    // true for role == 'superAdmin' only, so a sub-role account can read
+    // nobody's document but its own.
     match /superAdmins/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
+      allow read: if request.auth != null && (
+           request.auth.uid == uid
+        || (isSuperAdmin()
+            && resource.data.get('role', '') == 'superAdminSub'));
       allow write: if false;
     }
 

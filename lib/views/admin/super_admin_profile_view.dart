@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/providers/admin/admin_access_provider.dart';
 import '/providers/auth_provider.dart';
 import '/utils/app_colors.dart';
 import '/widgets/admin/super_admin_security_section.dart';
@@ -16,6 +17,8 @@ class SuperAdminProfileView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authProvider);
     final admin = authState.admin;
+    final isPrimary = ref.watch(adminAccessProvider).isPrimary;
+    final roleLabel = isPrimary ? 'Super Admin' : 'Sub-Role Admin';
 
     if (authState.isLoading) {
       return const Center(child: CircularProgressIndicator());
@@ -53,14 +56,14 @@ class SuperAdminProfileView extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 5),
-                const Text(
-                  'Super Admin',
-                  style: TextStyle(color: AppColors.text2),
+                Text(
+                  roleLabel,
+                  style: const TextStyle(color: AppColors.text2),
                 ),
                 const SizedBox(height: 35),
                 _infoTile(Icons.person_outline, 'Full Name', admin.fullName),
                 _infoTile(Icons.email_outlined, 'Email', admin.email),
-                _infoTile(Icons.badge_outlined, 'Role', 'Super Admin'),
+                _infoTile(Icons.badge_outlined, 'Role', roleLabel),
                 _infoTile(
                   Icons.circle,
                   'Status',
@@ -68,7 +71,12 @@ class SuperAdminProfileView extends ConsumerWidget {
                   valueColor: Colors.green,
                 ),
                 const SizedBox(height: 18),
-                SuperAdminSecuritySection(ownEmail: admin.email),
+                SuperAdminSecuritySection(
+                  ownEmail: admin.email,
+                  // The recovery contact and handover belong to the primary
+                  // Super Admin only.
+                  showRecoveryContact: isPrimary,
+                ),
                 const SizedBox(height: 30),
                 SizedBox(
                   width: double.infinity,

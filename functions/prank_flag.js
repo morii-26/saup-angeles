@@ -37,6 +37,7 @@
  */
 
 const logger = require("firebase-functions/logger");
+const {adminHasPrivilege} = require("./admin_privileges");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {getAuth} = require("firebase-admin/auth");
 const {getFirestore, FieldValue} = require("firebase-admin/firestore");
@@ -113,7 +114,8 @@ async function resolveCaller(db, uid) {
 
   const admin = await db.collection("superAdmins").doc(uid).get();
 
-  if (admin.exists && admin.data().role === "superAdmin") {
+  // The primary Super Admin, or a sub-role account that works on reports.
+  if (admin.exists && adminHasPrivilege(admin.data(), "all_reports")) {
     return {
       actorType: "superAdmin",
       name: clean(admin.data().fullName),

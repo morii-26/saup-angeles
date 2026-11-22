@@ -32,6 +32,7 @@ const {getFirestore, FieldValue} = require("firebase-admin/firestore");
 const {checkContactEmail} = require("./validation");
 const {maskEmail} = require("./bootstrap");
 const {AuditAction} = require("./audit");
+const {isAnyAdminDoc} = require("./admin_privileges");
 
 const db = getFirestore();
 
@@ -103,6 +104,35 @@ async function requireSuperAdmin(request) {
     throw new HttpsError(
         "permission-denied",
         "Only the Super Admin can do this.",
+    );
+  }
+
+  return snapshot;
+}
+
+/**
+ * Like requireSuperAdmin, but a sub-role account passes too. Used only for
+ * changing one's OWN password, which every account must be able to do (the
+ * emailed first password has to be replaced). Everything else in this file
+ * stays with the primary Super Admin.
+ *
+ * @param {Object} request The callable request.
+ * @return {Promise<FirebaseFirestore.DocumentSnapshot>} The document.
+ */
+async function requireAnyAdmin(request) {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Please sign in first.");
+  }
+
+  const snapshot = await db
+      .collection("superAdmins")
+      .doc(request.auth.uid)
+      .get();
+
+  if (!snapshot.exists || !isAnyAdminDoc(snapshot.data())) {
+    throw new HttpsError(
+        "permission-denied",
+        "Only a Super Admin account can do this.",
     );
   }
 
@@ -274,7 +304,7 @@ function createSecurityFunctions({
 
   // ── Change password ───────────────────────────────────────────────────────
   const changeSuperAdminPassword = onCall({secrets}, async (request) => {
-    const snapshot = await requireSuperAdmin(request);
+    const snapshot = await requireAnyAdmin(request);
 
     requireRecentSignIn(request);
 

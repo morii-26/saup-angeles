@@ -3,13 +3,17 @@
 abstract final class SuperAdminTabs {
   static const overview = 0;
   static const dispatchers = 1;
-  static const emergencyServices = 2;
-  static const userVerification = 3;
-  static const guardianConsent = 4;
-  static const prankAppeals = 5;
-  static const allReports = 6;
-  static const globalMap = 7;
-  static const auditLogs = 8;
-  static const backup = 9;
-  static const profile = 10;
+
+  /// Sub-role accounts and their privileges. Only the primary Super Admin
+  /// manages them.
+  static const adminAccounts = 2;
+  static const emergencyServices = 3;
+  static const userVerification = 4;
+  static const guardianConsent = 5;
+  static const prankAppeals = 6;
+  static const allReports = 7;
+  static const globalMap = 8;
+  static const auditLogs = 9;
+  static const backup = 10;
+  static const profile = 11;
 }

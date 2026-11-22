@@ -13,11 +13,21 @@ import '/widgets/common/text_field.dart';
 
 /// The "Security" card on the Super Admin profile page: change the password
 /// and change the recovery contact. Both ask for the current password again.
+///
+/// A sub-role account gets only the password: the recovery contact (and the
+/// handover it allows) belongs to the primary Super Admin.
 class SuperAdminSecuritySection extends ConsumerWidget {
-  const SuperAdminSecuritySection({super.key, required this.ownEmail});
+  const SuperAdminSecuritySection({
+    super.key,
+    required this.ownEmail,
+    this.showRecoveryContact = true,
+  });
 
   /// The Super Admin's own email, so the recovery contact cannot be them.
   final String ownEmail;
+
+  /// False for a sub-role account.
+  final bool showRecoveryContact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -43,24 +53,27 @@ class SuperAdminSecuritySection extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 12),
-          const Text(
-            'Recovery contact',
-            style: TextStyle(fontSize: 12, color: AppColors.text3),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            backup ?? 'None set',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Cannot sign in as you. If you resign, they can only hand the '
-            'account to a new Super Admin, and you can cancel that while you '
-            'are still here.',
-            softWrap: true,
-            style: TextStyle(fontSize: 12, height: 1.4, color: AppColors.text3),
-          ),
-          const SizedBox(height: 14),
+          if (showRecoveryContact) ...[
+            const Text(
+              'Recovery contact',
+              style: TextStyle(fontSize: 12, color: AppColors.text3),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              backup ?? 'None set',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Cannot sign in as you. If you resign, they can only hand the '
+              'account to a new Super Admin, and you can cancel that while '
+              'you are still here.',
+              softWrap: true,
+              style:
+                  TextStyle(fontSize: 12, height: 1.4, color: AppColors.text3),
+            ),
+            const SizedBox(height: 14),
+          ],
           Wrap(
             spacing: 10,
             runSpacing: 10,
@@ -79,14 +92,15 @@ class SuperAdminSecuritySection extends ConsumerWidget {
                   ),
                 ),
               ),
-              OutlinedButton.icon(
-                icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-                label: const Text('Change recovery contact'),
-                onPressed: () => showAppDialog<void>(
-                  context: context,
-                  builder: (_) => _RecoveryContactDialog(ownEmail: ownEmail),
+              if (showRecoveryContact)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                  label: const Text('Change recovery contact'),
+                  onPressed: () => showAppDialog<void>(
+                    context: context,
+                    builder: (_) => _RecoveryContactDialog(ownEmail: ownEmail),
+                  ),
                 ),
-              ),
             ],
           ),
         ],

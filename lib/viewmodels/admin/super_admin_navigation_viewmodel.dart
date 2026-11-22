@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/providers/admin/admin_access_provider.dart';
 import '/providers/auth_provider.dart';
 import '/utils/super_admin_tabs.dart';
 
@@ -17,6 +18,11 @@ class SuperAdminNavigationViewModel extends Notifier<int> {
 
   void select(int index) {
     if (index == state) return;
+
+    // A tab the account has no privilege for is never selected, whoever
+    // asked (a button, a banner, "show on map").
+    if (!ref.read(adminAccessProvider).canOpenTab(index)) return;
+
     state = index;
   }
 }

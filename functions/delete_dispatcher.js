@@ -10,6 +10,7 @@
  */
 
 const logger = require("firebase-functions/logger");
+const {adminHasPrivilege} = require("./admin_privileges");
 const {onCall, HttpsError} = require("firebase-functions/v2/https");
 const {getAuth} = require("firebase-admin/auth");
 const {getFirestore, FieldValue} = require("firebase-admin/firestore");
@@ -79,10 +80,13 @@ exports.deleteDispatcher = onCall(async (request) => {
       .doc(request.auth.uid)
       .get();
 
-  if (!adminSnapshot.exists || adminSnapshot.data().role !== "superAdmin") {
+  if (
+    !adminSnapshot.exists ||
+    !adminHasPrivilege(adminSnapshot.data(), "dispatcher_accounts")
+  ) {
     throw new HttpsError(
         "permission-denied",
-        "Only a Super Admin can delete dispatchers.",
+        "You are not allowed to delete dispatchers.",
     );
   }
 

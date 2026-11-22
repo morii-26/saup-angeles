@@ -139,6 +139,9 @@ const {deleteDispatcher} = require("./delete_dispatcher");
 
 exports.deleteDispatcher = deleteDispatcher;
 
+const {adminHasPrivilege} = require("./admin_privileges");
+const {createSubAdminFunctions} = require("./sub_admins");
+
 // A dispatcher flags / un-flags a report as a prank; strikes and account
 // deactivation are enforced server-side (see prank_flag.js).
 const {setReportPrankFlag} = require("./prank_flag");
@@ -576,10 +579,13 @@ exports.createDispatcher = onCall(
           .doc(request.auth.uid)
           .get();
 
-      if (!adminSnapshot.exists || adminSnapshot.data().role !== "superAdmin") {
+      if (
+        !adminSnapshot.exists ||
+        !adminHasPrivilege(adminSnapshot.data(), "dispatcher_accounts")
+      ) {
         throw new HttpsError(
             "permission-denied",
-            "Only a Super Admin can create dispatchers.",
+            "You are not allowed to create dispatchers.",
         );
       }
 
@@ -816,6 +822,23 @@ const bootstrapFunctions = createBootstrapFunctions({
   generateTemporaryPassword: generateTemporaryPassword,
   secrets: [SMTP_USER, SMTP_PASS],
 });
+
+/**
+ * Super Admin sub-role accounts with a chosen set of privileges. Only the
+ * primary Super Admin can create, change, remove or re-send them; the sign-in
+ * code and password go out through sendCredentialsEmail (kind
+ * "superAdminSub"). See sub_admins.js and admin_privileges.js.
+ */
+const subAdminFunctions = createSubAdminFunctions({
+  sendCredentialsEmail: sendCredentialsEmail,
+  generateTemporaryPassword: generateTemporaryPassword,
+  secrets: [SMTP_USER, SMTP_PASS],
+});
+
+exports.createSubAdmin = subAdminFunctions.createSubAdmin;
+exports.updateSubAdminPrivileges = subAdminFunctions.updateSubAdminPrivileges;
+exports.removeSubAdmin = subAdminFunctions.removeSubAdmin;
+exports.resendSubAdminCredentials = subAdminFunctions.resendSubAdminCredentials;
 
 /**
  * Handing the Super Admin account to a new person (succession), started by
@@ -1213,6 +1236,105 @@ function buildSuperAdminEmail(details) {
 }
 
 /**
+ * Builds the sign-in email of a Super Admin SUB-ROLE account: who created it,
+ * what it may use (a summary of its privileges), and the login code and first
+ * password.
+ *
+ * @param {Object} details fullName, loginCode, password, privilegeGroups
+ *     ([{label, items}]), dispatcherName (who created it), resent.
+ * @return {{subject: string, text: string, html: string}} Email content.
+ */
+function buildSubAdminEmail(details) {
+  const creator = singleLine(details.dispatcherName) || "the Super Admin";
+  const groups = Array.isArray(details.privilegeGroups) ?
+    details.privilegeGroups : [];
+
+  const subject = details.resent ?
+    "Your new Saup Angeles sign-in details" :
+    "Your Saup Angeles Super Admin team account";
+
+  const intro = details.resent ?
+    `${creator} sent you new sign-in details. The earlier password no ` +
+    "longer works." :
+    `${creator} created a Saup Angeles account for you, as part of the ` +
+    "Super Admin team.";
+
+  const text = [
+    `Hello ${details.fullName},`,
+    "",
+    intro,
+    "",
+    "Your role: Super Admin team member (sub-role)",
+    "What you can use:",
+    "  - Dashboard and Profile (always available)",
+    ...groups.map((g) => `  - ${g.label}: ${g.items.join(", ")}`),
+    "",
+    "Sign-in details",
+    `Login code: ${details.loginCode}`,
+    `Password: ${details.password}`,
+    "",
+    "Open the Saup Angeles dashboard and type the login code (not your " +
+    "email) in the sign-in box.",
+    "You will be asked to choose your own password the first time you " +
+    "sign in. The one above stops working after that.",
+    "Keep these details private and do not share them with anyone.",
+    "",
+    "If you were not expecting this account, ignore this email and contact " +
+    `${creator}. You can reply to this email to reach them.`,
+  ].join("\n");
+
+  const row = (label, value) =>
+    `<tr>
+      <td style="padding:6px 16px 6px 12px;color:#666;">${label}</td>
+      <td style="padding:6px 12px 6px 0;color:#111;font-family:monospace;
+        font-size:15px;">${escapeHtml(value)}</td>
+    </tr>`;
+
+  const privilegeRows = groups.map((g) =>
+    `<li><strong>${escapeHtml(g.label)}:</strong> ` +
+    `${escapeHtml(g.items.join(", "))}</li>`).join("\n        ");
+
+  const html = `<!DOCTYPE html>
+<html>
+  <body style="font-family:Arial,Helvetica,sans-serif;font-size:14px;
+    color:#111;line-height:1.5;">
+    <div style="max-width:520px;margin:0 auto;padding:24px;">
+      <h2 style="margin:0 0 16px;color:#E84E1B;">Saup Angeles</h2>
+      <p>Hello ${escapeHtml(details.fullName)},</p>
+      <p>${escapeHtml(intro)}</p>
+
+      <p style="margin:16px 0 4px;"><strong>Your role:</strong> Super Admin
+        team member (sub-role)</p>
+      <p style="margin:8px 0 4px;"><strong>What you can use</strong></p>
+      <ul style="margin:0 0 8px;padding-left:20px;">
+        <li>Dashboard and Profile (always available)</li>
+        ${privilegeRows}
+      </ul>
+
+      <p style="margin:16px 0 4px;"><strong>Sign-in details</strong></p>
+      <table style="border-collapse:collapse;background:#f6f6f6;
+        border-radius:6px;padding:8px;">
+        ${row("Login code", details.loginCode)}
+        ${row("Password", details.password)}
+      </table>
+
+      <p>Open the Saup Angeles dashboard and type the login code
+        (not your email) in the sign-in box.</p>
+      <p>You will be asked to choose your own password the first time you
+        sign in. The one above stops working after that.</p>
+      <p style="color:#666;font-size:13px;">Keep these details private and do
+        not share them with anyone.</p>
+      <p style="color:#666;font-size:12px;">If you were not expecting this
+        account, ignore this email and contact ${escapeHtml(creator)}. You can
+        reply to this email to reach them.</p>
+    </div>
+  </body>
+</html>`;
+
+  return {subject, text, html};
+}
+
+/**
  * Builds the email that tells the RECOVERY CONTACT what they were named for.
  * It holds no login code and no password: the recovery contact cannot sign
  * in, they can only hand the account to a new Super Admin.
@@ -1341,6 +1463,8 @@ async function sendCredentialsEmail(details) {
     content = buildSuperAdminEmail(details);
   } else if (details.kind === "superAdminBackup") {
     content = buildSuperAdminBackupEmail(details);
+  } else if (details.kind === "superAdminSub") {
+    content = buildSubAdminEmail(details);
   } else if (details.kind === "dispatcher") {
     content = buildDispatcherEmail(details);
   } else {

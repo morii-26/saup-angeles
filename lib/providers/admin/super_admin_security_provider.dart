@@ -5,6 +5,7 @@ import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/models/admin/admin_privilege.dart';
 import '/providers/auth_provider.dart';
 import '/services/auth/auth_exceptions.dart';
 import '/services/auth/login_guard_service.dart';
@@ -53,10 +54,19 @@ class SuperAdminSecurity {
 
   final PendingHandover? pendingHandover;
 
+  /// The live `role` and `privileges` of the same document, so a change the
+  /// primary Super Admin makes to a sub-role account reaches its open
+  /// dashboard at once (tabs appear or disappear) instead of at next sign-in.
+  /// Null when the document has no role field.
+  final String? role;
+  final Set<AdminPrivilege> privileges;
+
   const SuperAdminSecurity({
     required this.mustChangePassword,
     required this.backupEmail,
     required this.pendingHandover,
+    this.role,
+    this.privileges = const {},
   });
 
   factory SuperAdminSecurity.fromMap(Map<String, dynamic> map) {
@@ -64,6 +74,8 @@ class SuperAdminSecurity {
       mustChangePassword: map['mustChangePassword'] == true,
       backupEmail: map['backupEmail'] as String?,
       pendingHandover: PendingHandover.fromMap(map['pendingSuccession']),
+      role: map['role'] as String?,
+      privileges: AdminPrivilege.parse(map['privileges']),
     );
   }
 }
