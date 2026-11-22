@@ -39,7 +39,7 @@ ActiveReportsSummary summarizeActiveReports(Iterable<ReportModel> reports) {
   var critical = 0;
 
   for (final report in reports) {
-    if (report.status == ReportStatus.resolved) continue;
+    if (report.status.isClosed) continue;
 
     active++;
 
