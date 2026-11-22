@@ -544,7 +544,7 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
       markers.add(
         AdvancedMarker(
           markerId: MarkerId('report_${report.reportID}'),
-          position: LatLng(report.location.latitude, report.location.longitude),
+          position: LatLng(report.currentLocation.latitude, report.currentLocation.longitude),
           // Custom pin (department colour + glyph + priority dot). Until
           // the pin set has finished drawing, fall back to the plain pin.
           icon: incidentPins?.pinFor(

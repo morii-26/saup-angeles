@@ -70,6 +70,17 @@ abstract class ReportRepository {
   /// Returns `true` if resumed, `false` if the response wasn't held.
   Future<bool> resumeResponse(String reportId);
 
+  /// [cancel] Confirms the reporter's cancel request on THIS STATION'S
+  /// response (`cancelRequestedAt` set by the mobile cancelReport function):
+  /// status -> `cancelled`, `cancelledBy: dispatcher`, and a single assigned
+  /// responder (and partner) is released. Returns `false` when there was no
+  /// open cancel request any more.
+  Future<bool> confirmCancelRequest(String reportId);
+
+  /// [cancel] Declines the cancel request: clears `cancelRequestedAt` and the
+  /// response carries on unchanged. Returns `false` when there was none.
+  Future<bool> declineCancelRequest(String reportId);
+
   /// Updates just the `priority` field via a partial write, not the whole
   /// document — same reasoning as acceptReport: a full updateReport()
   /// overwrite could clobber a concurrent status/dispatch change that lands

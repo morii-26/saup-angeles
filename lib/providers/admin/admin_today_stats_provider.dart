@@ -51,7 +51,7 @@ final adminTodayStatsProvider = Provider.autoDispose<AdminTodayStats?>((ref) {
 
   return AdminTodayStats(
     activeIncidents:
-        reports.where((r) => r.status != ReportStatus.resolved).length,
+        reports.where((r) => !r.status.isClosed).length,
     newToday: reports.where((r) => isToday(r.createdAt)).length,
     resolvedToday: reports.where((r) => isToday(r.resolvedAt)).length,
     averageResponse: today.average,

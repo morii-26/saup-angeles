@@ -49,6 +49,8 @@ String serviceStatusLabel(ReportStatus status) {
       return 'On hold (responder on a higher-priority call)';
     case ReportStatus.resolved:
       return 'Resolved';
+    case ReportStatus.cancelled:
+      return 'Cancelled';
   }
 }
 
@@ -56,6 +58,7 @@ DialogTone serviceStatusTone(ReportStatus status) {
   switch (status) {
     case ReportStatus.pending:
     case ReportStatus.held:
+    case ReportStatus.cancelled:
       return DialogTone.warning;
     case ReportStatus.resolved:
       return DialogTone.success;
@@ -80,6 +83,8 @@ IconData _statusIcon(ReportStatus status) {
       return Icons.pause_circle_outline;
     case ReportStatus.resolved:
       return Icons.done_all;
+    case ReportStatus.cancelled:
+      return Icons.cancel;
   }
 }
 

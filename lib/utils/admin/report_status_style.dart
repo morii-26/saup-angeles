@@ -17,6 +17,8 @@ String statusLabel(ReportStatus status) {
       return 'On Hold';
     case ReportStatus.resolved:
       return 'Resolved';
+    case ReportStatus.cancelled:
+      return 'Cancelled';
   }
 }
 
@@ -36,5 +38,7 @@ Color statusColor(ReportStatus status) {
       return const Color(0xFF64748B);
     case ReportStatus.resolved:
       return AppColors.success;
+    case ReportStatus.cancelled:
+      return AppColors.error;
   }
 }

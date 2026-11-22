@@ -267,6 +267,8 @@ class _ReportsViewState extends ConsumerState<ReportsView> {
         return 'On Hold';
       case ReportStatus.resolved:
         return 'Resolved';
+      case ReportStatus.cancelled:
+        return 'Cancelled';
     }
   }
 

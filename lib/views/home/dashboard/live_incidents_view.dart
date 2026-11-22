@@ -322,6 +322,8 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
         return 'On Hold';
       case ReportStatus.resolved:
         return 'Resolved';
+      case ReportStatus.cancelled:
+        return 'Cancelled';
     }
   }
 

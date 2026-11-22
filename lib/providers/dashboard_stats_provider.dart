@@ -42,7 +42,7 @@ final dashboardStatsProvider = Provider.autoDispose<DashboardStats>((ref) {
 
   return DashboardStats(
     activeReports:
-        reports.where((r) => r.status != ReportStatus.resolved).length,
+        reports.where((r) => !r.status.isClosed).length,
     dispatchedUnits: responders
         ?.where((r) => r.isActive && r.isOnIncident)
         .length,
@@ -70,7 +70,7 @@ final latestActiveIncidentsProvider =
   final reports = ref.watch(reportProvider.select((s) => s.reports));
 
   final active = sortByPriorityThenNewest(
-    reports.where((r) => r.status != ReportStatus.resolved),
+    reports.where((r) => !r.status.isClosed),
   );
 
   return active.take(dashboardIncidentLimit).toList();

@@ -570,6 +570,60 @@ class FirestoreReportRepository implements ReportRepository {
   }
 
   @override
+  Future<bool> confirmCancelRequest(String reportId) {
+    return _firestore.runTransaction<bool>((transaction) async {
+      final (ref, data) = await _readOwnResponse(transaction, reportId);
+
+      final status = data['status'] as String?;
+
+      if (data['cancelRequestedAt'] == null ||
+          status == ReportStatus.resolved.name ||
+          status == ReportStatus.cancelled.name) {
+        return false;
+      }
+
+      final assignedTo = ResponseModel.assigneeOf(data);
+      final isTeam = ResponseModel.teamOf(data).isNotEmpty;
+
+      // Same release rule as holdResponse: a team is freed by the Cloud
+      // Functions; a single responder (and partner) is freed here.
+      final responder = assignedTo.isEmpty || isTeam
+          ? null
+          : await transaction.get(_firestore.collection('responders').doc(assignedTo));
+      final partner = isTeam ? null : await _readPartner(transaction, data);
+
+      _releaseResponderIfLockedTo(transaction, responder, reportId);
+      _releaseResponderIfLockedTo(transaction, partner, reportId);
+
+      transaction.update(ref, {
+        'status': ReportStatus.cancelled.name,
+        'cancelledBy': 'dispatcher',
+        'cancelledAt': FieldValue.serverTimestamp(),
+        // Only a held response carries these (see firestore.rules).
+        if (status == ReportStatus.held.name) ...{
+          'heldAt': FieldValue.delete(),
+          'statusBeforeHold': FieldValue.delete(),
+        },
+      });
+      return true;
+    });
+  }
+
+  @override
+  Future<bool> declineCancelRequest(String reportId) {
+    return _firestore.runTransaction<bool>((transaction) async {
+      final (ref, data) = await _readOwnResponse(transaction, reportId);
+
+      if (data['cancelRequestedAt'] == null) return false;
+
+      // The onCancelRequestDeclined Cloud Function then clears the report's
+      // own cancelRequestedAt mirror.
+      transaction.update(ref, {'cancelRequestedAt': FieldValue.delete()});
+      return true;
+    });
+  }
+
+  @override
   Future<void> updateReportPriority(
     String reportId,
     ReportPriorityEnum priority,

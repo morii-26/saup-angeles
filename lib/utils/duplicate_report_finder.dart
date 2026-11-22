@@ -58,7 +58,7 @@ abstract final class DuplicateReportFinder {
       if (report.reportID == excludeReportID) continue;
       if (report.userID != userID) continue;
       if (report.emergencyType != type) continue;
-      if (report.status == ReportStatus.resolved) continue;
+      if (report.status.isClosed) continue;
       if (report.isPrank) continue;
       if (report.isMerged || report.sameIncidentAs != null) continue;
 

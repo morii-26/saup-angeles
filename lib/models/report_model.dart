@@ -91,6 +91,21 @@ class ReportModel {
   // Read-only, like [isPrank]; not part of toMap().
   final DateTime? prankFlaggedAt;
 
+  // [prank dispute] Mirrored onto the report by the mobile disputePrankReport /
+  // onPrankDisputeResolved functions: 'pending' | 'approved' | 'rejected', or
+  // null when the reporter never disputed. Read-only; not part of toMap().
+  final String? prankDisputeStatus;
+  final String? prankDisputeNote;
+
+  // [cancel] Report-level mirror written by the mobile cancel functions.
+  // Read-only; not part of toMap().
+  final DateTime? cancelRequestedAt;
+  final DateTime? cancelledAt;
+
+  // [address] The address the reporter confirmed on the report form (mobile
+  // auto-fills it). Empty on older / SMS-ingested reports. Not part of toMap().
+  final String address;
+
   // [responses] Station of the PRIMARY service (emergencyServices doc ID).
   // Set by the onReportCreated Cloud Function, or by the dispatcher's own
   // station for a Log SMS Report. Never written by updateReport(). '' when
@@ -140,6 +155,24 @@ class ReportModel {
   // "this is a new incident". Written once, at create.
   final String? sameIncidentAs;
   final bool confirmedNewIncident;
+
+  /// Where responders should head: the newest follow-up that carries a
+  /// location, else the original pin. [location] stays the ORIGINAL pin.
+  /// Mirrors the mobile app's ReportModel.currentLocation.
+  GeoPoint get currentLocation {
+    GeoPoint? best;
+    DateTime? bestAt;
+    for (final f in followUps) {
+      final p = f.location;
+      if (p == null) continue;
+      final t = f.createdAt;
+      if (best == null || (t != null && (bestAt == null || t.isAfter(bestAt)))) {
+        best = p;
+        bestAt = t;
+      }
+    }
+    return best ?? location;
+  }
 
   // [duplicates] Repeat reports from the same reporter folded into THIS report
   // (oldest first) and when the latest one arrived. Server-written.
@@ -214,6 +247,11 @@ class ReportModel {
     this.landmark = '',
     this.isPrank = false,
     this.prankFlaggedAt,
+    this.prankDisputeStatus,
+    this.prankDisputeNote,
+    this.cancelRequestedAt,
+    this.cancelledAt,
+    this.address = '',
     this.serviceID = '',
     this.routingStatus = '',
     this.secondaryServices = const [],
@@ -346,6 +384,11 @@ class ReportModel {
       landmark: landmark,
       isPrank: isPrank,
       prankFlaggedAt: prankFlaggedAt,
+      prankDisputeStatus: prankDisputeStatus,
+      prankDisputeNote: prankDisputeNote,
+      cancelRequestedAt: cancelRequestedAt,
+      cancelledAt: cancelledAt,
+      address: address,
       serviceID: serviceID,
       routingStatus: routingStatus,
       secondaryServices: secondaryServices,
@@ -474,6 +517,11 @@ class ReportModel {
       landmark: map['landmark'] as String? ?? '',
       isPrank: map['isPrank'] == true,
       prankFlaggedAt: (map['prankFlaggedAt'] as Timestamp?)?.toDate(),
+      prankDisputeStatus: _nonEmptyString(map['prankDisputeStatus']),
+      prankDisputeNote: _nonEmptyString(map['prankDisputeNote']),
+      cancelRequestedAt: (map['cancelRequestedAt'] as Timestamp?)?.toDate(),
+      cancelledAt: (map['cancelledAt'] as Timestamp?)?.toDate(),
+      address: (map['address'] as String?)?.trim() ?? '',
       serviceID: map['serviceID'] as String? ?? '',
       routingStatus: map['routingStatus'] as String? ?? '',
       secondaryServices: [
@@ -660,6 +708,11 @@ class ReportModel {
     String? landmark,
     bool? isPrank,
     DateTime? prankFlaggedAt,
+    String? prankDisputeStatus,
+    String? prankDisputeNote,
+    DateTime? cancelRequestedAt,
+    DateTime? cancelledAt,
+    String? address,
     String? serviceID,
     String? routingStatus,
     List<EmergencyType>? secondaryServices,
@@ -711,6 +764,11 @@ class ReportModel {
       landmark: landmark ?? this.landmark,
       isPrank: isPrank ?? this.isPrank,
       prankFlaggedAt: prankFlaggedAt ?? this.prankFlaggedAt,
+      prankDisputeStatus: prankDisputeStatus ?? this.prankDisputeStatus,
+      prankDisputeNote: prankDisputeNote ?? this.prankDisputeNote,
+      cancelRequestedAt: cancelRequestedAt ?? this.cancelRequestedAt,
+      cancelledAt: cancelledAt ?? this.cancelledAt,
+      address: address ?? this.address,
       serviceID: serviceID ?? this.serviceID,
       routingStatus: routingStatus ?? this.routingStatus,
       secondaryServices: secondaryServices ?? this.secondaryServices,

@@ -25,6 +25,8 @@ const preCallGuidanceQuestions = <EmergencyType, List<String>>{
     'Is the person conscious?',
     'Is there life threatening injuries?',
     'Is their current condition intentional?',
+    // [rescue] Mobile medical_trapped: a Yes makes the report critical.
+    'Is anyone trapped or unable to get out on their own?',
   ],
   EmergencyType.police: [
     'Is the suspect present?',
@@ -70,7 +72,8 @@ class SmsRouting {
 ///
 /// Priority is CRITICAL when:
 ///  * medical: the person is not conscious (answer No to Q1), or there are
-///    life-threatening injuries (Yes to Q2);
+///    life-threatening injuries (Yes to Q2), or someone is trapped / unable to
+///    get out on their own (Yes to Q4, the "rescue" question);
 ///  * fire:    people are trapped (Yes to Q1);
 ///  * police:  weapons are involved (Yes to Q2) AND either the suspect is
 ///             present (Yes to Q1) or someone is injured (Yes to Q3).
@@ -97,7 +100,7 @@ SmsRouting deriveSmsRouting(EmergencyType primary, List<bool?> answers) {
 
   switch (primary) {
     case EmergencyType.medical:
-      critical = no(0) || yes(1);
+      critical = no(0) || yes(1) || yes(3);
       if (yes(2)) add(EmergencyType.police);
     case EmergencyType.police:
       critical = yes(1) && (yes(0) || yes(2));

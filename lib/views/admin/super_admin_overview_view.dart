@@ -35,7 +35,7 @@ class SuperAdminOverviewView extends ConsumerWidget {
     final activeStations = services?.where((s) => s.isActive).length;
     final pendingVerification = citizens?.where((u) => !u.isVerified && !u.isRejected).length;
     final activeReports =
-        reports?.where((r) => r.status != ReportStatus.resolved).length;
+        reports?.where((r) => !r.status.isClosed).length;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(28),

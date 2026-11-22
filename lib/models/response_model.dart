@@ -87,6 +87,15 @@ class ResponseModel {
   final ReportStatus? statusBeforeHold;
   final DateTime? resolvedAt;
 
+  /// [cancel] Set by the mobile cancelReport function when the reporter asks
+  /// to cancel after this service already accepted/dispatched. The station
+  /// confirms (status -> cancelled) or declines (clears this field).
+  final DateTime? cancelRequestedAt;
+  final DateTime? cancelledAt;
+
+  /// 'reporter' or 'dispatcher'; '' when not cancelled.
+  final String cancelledBy;
+
   /// ETA recorded when the responder went en route (a frozen snapshot, not
   /// live; the live ETA comes from the RTDB location).
   final int? etaSeconds;
@@ -126,6 +135,9 @@ class ResponseModel {
     this.heldAt,
     this.statusBeforeHold,
     this.resolvedAt,
+    this.cancelRequestedAt,
+    this.cancelledAt,
+    this.cancelledBy = '',
     this.etaSeconds,
     this.etaDistanceMeters,
     this.responderNotes = const [],
@@ -205,7 +217,10 @@ class ResponseModel {
   bool get hasResponder => assignedTo.isNotEmpty;
   bool get hasPartner => assignedPartnerID.isNotEmpty;
   bool get hasTeam => teamID.isNotEmpty;
-  bool get isOpen => status != ReportStatus.resolved;
+  bool get isOpen => !status.isClosed;
+
+  /// The reporter asked to cancel and this station has not answered yet.
+  bool get hasCancelRequest => cancelRequestedAt != null && !status.isClosed;
 
   /// Parked while its responder works a higher-priority report.
   bool get isHeld => status == ReportStatus.held;
@@ -269,6 +284,9 @@ class ResponseModel {
       heldAt: ts('heldAt'),
       statusBeforeHold: _stageBeforeHold(map['statusBeforeHold']),
       resolvedAt: ts('resolvedAt'),
+      cancelRequestedAt: ts('cancelRequestedAt'),
+      cancelledAt: ts('cancelledAt'),
+      cancelledBy: map['cancelledBy'] as String? ?? '',
       etaSeconds: (map['etaSeconds'] as num?)?.toInt(),
       etaDistanceMeters: (map['etaDistanceMeters'] as num?)?.toDouble(),
       responderNotes: _list(map['responderNotes']),

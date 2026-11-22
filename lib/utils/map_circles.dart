@@ -52,7 +52,7 @@ Set<Circle> buildAccuracyCircles(
     circles.add(
       Circle(
         circleId: CircleId('accuracy_${report.reportID}'),
-        center: LatLng(report.location.latitude, report.location.longitude),
+        center: LatLng(report.currentLocation.latitude, report.currentLocation.longitude),
         radius: radius,
         fillColor: color.withValues(alpha: selected ? 0.24 : 0.12),
         strokeColor: color.withValues(alpha: selected ? 0.9 : 0.55),

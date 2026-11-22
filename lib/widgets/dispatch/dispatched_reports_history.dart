@@ -313,11 +313,13 @@ class _HistoryRow extends StatelessWidget {
         ReportStatus.onScene => 'On Scene',
         ReportStatus.held => 'On Hold',
         ReportStatus.resolved => 'Resolved',
+        ReportStatus.cancelled => 'Cancelled',
       };
 
   static DialogTone _statusTone(ReportStatus status) => switch (status) {
         ReportStatus.resolved => DialogTone.success,
         ReportStatus.onScene => DialogTone.warning,
+        ReportStatus.cancelled => DialogTone.neutral,
         ReportStatus.pending || ReportStatus.held => DialogTone.neutral,
         ReportStatus.accepted || ReportStatus.dispatched => DialogTone.info,
       };

@@ -140,7 +140,7 @@ final globalReportCountsProvider = Provider<GlobalReportCounts>((ref) {
     police: ofType(EmergencyType.police),
     fire: ofType(EmergencyType.fire),
     medical: ofType(EmergencyType.medical),
-    active: r.where((x) => x.status != ReportStatus.resolved).length,
+    active: r.where((x) => !x.status.isClosed).length,
     resolved: r.where((x) => x.status == ReportStatus.resolved).length,
     pending: r.where((x) => x.status == ReportStatus.pending).length,
   );

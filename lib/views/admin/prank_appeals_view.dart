@@ -9,6 +9,7 @@ import '/providers/admin/prank_appeal_provider.dart';
 import '/utils/app_colors.dart';
 import '/utils/snackbar_helper.dart';
 import '/utils/title_case.dart';
+import '/widgets/admin/prank_disputes_panel.dart';
 import '/widgets/common/dialog_kit.dart';
 
 /// Prank Appeals: accounts suspended or banned for repeated prank reports.
@@ -84,6 +85,8 @@ class PrankAppealsView extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 20),
+          // [prank dispute] reporters' disputes of a prank flag, from the mobile app.
+          const PrankDisputesPanel(),
           rows.when(
             loading: () => const Padding(
               padding: EdgeInsets.all(48),
@@ -290,6 +293,7 @@ String _statusLabel(ReportStatus status) => switch (status) {
       ReportStatus.onScene => 'On scene',
       ReportStatus.held => 'On hold',
       ReportStatus.resolved => 'Resolved',
+      ReportStatus.cancelled => 'Cancelled',
     };
 
 class _HeldReportRow extends StatelessWidget {

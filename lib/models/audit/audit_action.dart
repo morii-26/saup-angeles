@@ -265,6 +265,33 @@ enum AuditAction {
     'system.clock_changed',
     AuditCategory.system,
     'App date & time changed',
+  ),
+
+  // --- Written by the mobile Cloud Functions (prankDispute.js / audit.js) ---
+  prankDisputeSubmitted(
+    'moderation.prank_dispute_submitted',
+    AuditCategory.moderation,
+    'Prank dispute submitted',
+  ),
+  prankDisputeApproved(
+    'moderation.prank_dispute_approved',
+    AuditCategory.moderation,
+    'Prank dispute approved',
+  ),
+  prankDisputeRejected(
+    'moderation.prank_dispute_rejected',
+    AuditCategory.moderation,
+    'Prank dispute rejected',
+  ),
+  prankStrikeAdded(
+    'moderation.prank_strike_added',
+    AuditCategory.moderation,
+    'Prank strike added',
+  ),
+  prankStrikeRemoved(
+    'moderation.prank_strike_removed',
+    AuditCategory.moderation,
+    'Prank strike removed',
   );
 
   const AuditAction(this.code, this.category, this.label);

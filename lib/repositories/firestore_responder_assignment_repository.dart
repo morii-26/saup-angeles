@@ -140,6 +140,20 @@ class FirestoreResponderAssignmentRepository
     });
   }
 
+  Future<void> confirmCancelRequest(String responseId) =>
+  _firestore.collection('responses').doc(responseId).update({
+    'status': 'cancelled',
+    'cancelledBy': 'dispatcher',
+    'cancelledAt': FieldValue.serverTimestamp(),
+    'heldAt': FieldValue.delete(),            // harmless if absent
+    'statusBeforeHold': FieldValue.delete(),
+  });
+
+Future<void> declineCancelRequest(String responseId) =>
+  _firestore.collection('responses').doc(responseId).update({
+    'cancelRequestedAt': FieldValue.delete(),
+  });
+
   @override
   Stream<List<ResponderModel>> watchAvailableResponders() {
     // `isOnDuty` and `isAvailable` are filtered client-side because Firestore

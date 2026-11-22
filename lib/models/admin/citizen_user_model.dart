@@ -257,6 +257,17 @@ class CitizenUser {
   /// `deactivationReason == 'prank_reports'`).
   final bool legacyPrankLock;
 
+  /// [id check] Set by the mobile app: true when the name / birth date typed at
+  /// registration matched the ID's OCR text. null = field absent (older
+  /// accounts). false means "not confirmed" (also set when the user edits name
+  /// or birth date after scanning), not necessarily a mismatch.
+  final bool? idDetailsMatched;
+
+  /// [duplicates] Written by the mobile nameDobCheck function: another account
+  /// has the same name + birth date. A hint for the reviewer only; never an
+  /// automatic rejection (use RejectionCodeEnum.duplicateAccount if confirmed).
+  final bool possibleDuplicate;
+
   /// Whether the account is locked BY the prank-report feature (not
   /// deactivated for any other reason) at [now]: the accounts the Appeals tab
   /// lists. A suspension drops out of this by itself when it ends.
@@ -307,6 +318,8 @@ class CitizenUser {
     this.reportingBanned = false,
     this.reportingSuspendedUntil,
     this.legacyPrankLock = false,
+    this.idDetailsMatched,
+    this.possibleDuplicate = false,
   });
 
   // Keys already shown in the header/table, never repeated under "details".
@@ -323,6 +336,10 @@ class CitizenUser {
     // Shown once, as the positive "Active" field (and "Deactivated On").
     'isDeactivated', 'isActive', 'deactivatedAt',
     'isSetup', 'firstName',
+    // [id check] Parsed into idDetailsMatched / possibleDuplicate; the hashes
+    // and counters are server-side only and never belong in the review dialog.
+    'idDetailsMatched', 'possibleDuplicate', 'nameDobHash', 'idNumberHash',
+    'idNumberLast4', 'reportCancelCount', 'medicalUpdatedAt',
     'middleName', 'lastName', 'fullName', 'displayName', 'name', 'email',
     'phone', 'phoneNumber', 'contactNumber', 'photoURL', 'photoUrl',
   };
@@ -489,6 +506,10 @@ class CitizenUser {
           DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
         _ => null,
       },
+      idDetailsMatched: map['idDetailsMatched'] is bool
+          ? map['idDetailsMatched'] as bool
+          : null,
+      possibleDuplicate: map['possibleDuplicate'] == true,
       legacyPrankLock: map['isDeactivated'] == true &&
           map['deactivationReason'] == 'prank_reports',
     );

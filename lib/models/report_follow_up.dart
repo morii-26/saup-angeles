@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '/enum/emergency_type.dart';
 import '/enum/report_type.dart';
+import '/models/guidance_answer_model.dart';
 
 /// One repeat report that the routing Cloud Function folded into an earlier
 /// report of the SAME reporter (`reports/{id}.followUps`, see
@@ -23,6 +24,16 @@ class ReportFollowUp {
   final int victimCount;
   final List<EmergencyType> secondaryServices;
   final String locationDescription;
+
+  /// Police-only free text the reporter added with the update.
+  final String suspectDescription;
+
+  /// Where the reporter was when they sent the update (null on old entries).
+  /// Responders are sent here, so maps should follow the newest one
+  /// ([ReportModel.currentLocation]).
+  final GeoPoint? location;
+  final double? locationAccuracy;
+  final List<GuidanceAnswerModel> guidanceAnswers;
   final DateTime? createdAt;
 
   const ReportFollowUp({
@@ -35,12 +46,18 @@ class ReportFollowUp {
     this.victimCount = 0,
     this.secondaryServices = const [],
     this.locationDescription = '',
+    this.suspectDescription = '',
+    this.location,
+    this.locationAccuracy,
+    this.guidanceAnswers = const [],
     this.createdAt,
   });
 
   /// True when the repeat adds something a dispatcher can read.
   bool get hasDetails =>
-      description.trim().isNotEmpty || additionalInformation.trim().isNotEmpty;
+      description.trim().isNotEmpty ||
+      additionalInformation.trim().isNotEmpty ||
+      suspectDescription.trim().isNotEmpty;
 
   factory ReportFollowUp.fromMap(Map<String, dynamic> map) {
     final victims = map['victims'];
@@ -58,6 +75,13 @@ class ReportFollowUp {
           if (tryParseEmergencyType(s as String?) case final type?) type,
       ],
       locationDescription: map['locationDescription'] as String? ?? '',
+      suspectDescription: (map['suspectDescription'] as String?)?.trim() ?? '',
+      location: map['location'] is GeoPoint ? map['location'] as GeoPoint : null,
+      locationAccuracy: (map['locationAccuracy'] as num?)?.toDouble(),
+      guidanceAnswers: [
+        for (final g in (map['guidanceAnswers'] as List<dynamic>? ?? const []))
+          if (g is Map) GuidanceAnswerModel.fromMap(Map<String, dynamic>.from(g)),
+      ],
       createdAt: (map['createdAt'] as Timestamp?)?.toDate(),
     );
   }

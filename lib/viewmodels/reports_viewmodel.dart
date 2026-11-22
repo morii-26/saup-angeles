@@ -144,7 +144,7 @@ class ReportViewModel extends Notifier<ReportState> {
 
   List<ReportModel> get activeReports {
     return state.reports
-        .where((report) => report.status != ReportStatus.resolved)
+        .where((report) => !report.status.isClosed)
         .toList();
   }
 
@@ -365,6 +365,52 @@ class ReportViewModel extends Notifier<ReportState> {
       return resumed;
     } catch (e) {
       state = state.copyWith(errorMessage: 'Failed to resume the report.');
+      rethrow;
+    }
+  }
+
+  /// Confirms the reporter's cancel request on this station's response (see
+  /// ReportRepository.confirmCancelRequest). `false` = no open request.
+  Future<bool> confirmCancelRequest(String reportId) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    try {
+      final done = await repository.confirmCancelRequest(reportId);
+
+      state = state.copyWith(errorMessage: null);
+
+      return done;
+    } catch (e) {
+      state = state.copyWith(errorMessage: 'Failed to confirm the cancellation.');
+      rethrow;
+    }
+  }
+
+  /// Declines the reporter's cancel request (see
+  /// ReportRepository.declineCancelRequest). `false` = no open request.
+  Future<bool> declineCancelRequest(String reportId) async {
+    final repository = _repository;
+
+    if (repository == null) {
+      const message = 'No repository available.';
+      state = state.copyWith(errorMessage: message);
+      throw StateError(message);
+    }
+
+    try {
+      final done = await repository.declineCancelRequest(reportId);
+
+      state = state.copyWith(errorMessage: null);
+
+      return done;
+    } catch (e) {
+      state = state.copyWith(errorMessage: 'Failed to decline the cancellation.');
       rethrow;
     }
   }

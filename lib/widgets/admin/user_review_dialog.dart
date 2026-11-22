@@ -278,6 +278,16 @@ class UserReviewDialog extends ConsumerWidget {
                     label: 'Active',
                     valueWidget: _ActiveStatusChip(isActive: user.isActive),
                   ),
+                  if (user.idDetailsMatched == false)
+                    const DialogField(
+                      label: 'ID Details',
+                      value: 'Not confirmed against the ID (name / birth date)',
+                    ),
+                  if (user.possibleDuplicate)
+                    const DialogField(
+                      label: 'Possible Duplicate',
+                      value: 'Another account has the same name and birth date',
+                    ),
                   if (user.deactivatedAtLabel != null)
                     DialogField(
                       label: 'Deactivated On',

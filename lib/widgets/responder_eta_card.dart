@@ -56,7 +56,7 @@ class _ResponderEtaCardState extends State<ResponderEtaCard> {
     final report = widget.report;
     final tracking = ResponderTracking.from(
       location: widget.location,
-      incident: LatLng(report.location.latitude, report.location.longitude),
+      incident: LatLng(report.currentLocation.latitude, report.currentLocation.longitude),
     );
     final eta = tracking.eta;
 

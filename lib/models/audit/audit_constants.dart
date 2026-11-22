@@ -12,6 +12,11 @@ abstract final class AuditCategory {
   static const backup = 'backup';
   static const system = 'system';
 
+  // Written by the mobile Cloud Functions (functions/audit.js, prankDispute.js).
+  static const moderation = 'moderation';
+  static const account = 'account';
+  static const consent = 'consent';
+
   static const all = [
     auth,
     report,
@@ -21,6 +26,9 @@ abstract final class AuditCategory {
     backup,
     emergency,
     system,
+    moderation,
+    account,
+    consent,
   ];
 
   static String label(String category) => switch (category) {
@@ -32,6 +40,9 @@ abstract final class AuditCategory {
         backup => 'Backup & restore',
         emergency => 'Emergency (mobile)',
         system => 'System',
+        moderation => 'Moderation',
+        account => 'Accounts',
+        consent => 'Guardian consent',
         _ => category,
       };
 
@@ -64,6 +75,14 @@ abstract final class AuditCategory {
         AuditCategory.system =>
           'Filter logs by system-wide settings changes such as the shared '
               'app date and time being changed',
+        AuditCategory.moderation =>
+          'Filter logs by prank-report moderation such as strikes added or '
+              'removed and prank disputes submitted, approved or rejected',
+        AuditCategory.account =>
+          'Filter logs by account events recorded by the mobile app\'s '
+              'server functions',
+        AuditCategory.consent =>
+          'Filter logs by guardian consent events for minor accounts',
         _ => 'Filter logs by the "$category" category',
       };
 }
@@ -72,7 +91,10 @@ enum AuditActorType {
   dispatcher('dispatcher'),
   superAdmin('superAdmin'),
   user('user'),
-  system('system');
+  system('system'),
+  // Written by the mobile Cloud Functions (audit.js resolveActor).
+  staff('staff'),
+  responder('responder');
 
   const AuditActorType(this.value);
   final String value;

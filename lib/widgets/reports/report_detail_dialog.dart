@@ -309,6 +309,11 @@ class ReportDetailDialog extends ConsumerWidget {
             response.status == ReportStatus.dispatched);
     final canResume = allowDispatch && response != null && response.isHeld;
 
+    // [cancel] The reporter asked to cancel after this station accepted: the
+    // station confirms or declines (mobile cancelReport, 2-minute window).
+    final canDecideCancel =
+        allowDispatch && response != null && response.hasCancelRequest;
+
     final canTrack = allowTrackResponder && report.isResponderTrackable;
 
     // Forward Report: any station whose own response is still open. The
@@ -337,13 +342,17 @@ class ReportDetailDialog extends ConsumerWidget {
         report.location.longitude != 0;
 
     // Street address for the coordinates (best effort, cached by the provider).
-    final addressAsync = hasLocation
+    // Prefer the address the reporter confirmed on the mobile form; only
+    // reverse-geocode the pin when the report has none (older / SMS reports).
+    final addressAsync = (hasLocation && report.address.isEmpty)
         ? ref.watch(reportAddressProvider((
             latitude: report.location.latitude,
             longitude: report.location.longitude,
           )))
         : null;
-    final addressText = addressAsync == null
+    final addressText = report.address.isNotEmpty
+        ? report.address
+        : addressAsync == null
         ? 'No location was recorded'
         : addressAsync.when(
             loading: () => 'Looking up the address…',
@@ -451,6 +460,37 @@ class ReportDetailDialog extends ConsumerWidget {
             action: (vm) => vm.holdResponse(report.reportID),
           ),
         ),
+      if (canDecideCancel) ...[
+        DialogButton(
+          label: 'Confirm Cancellation',
+          icon: Icons.cancel_outlined,
+          onPressed: () => _runResponseAction(
+            context,
+            ref,
+            title: 'Confirm the reporter\'s cancellation?',
+            message: 'The reporter asked to cancel this report. Your '
+                'station\'s part is marked \"Cancelled\" and the assigned '
+                'responder is freed.',
+            confirmLabel: 'Yes, Cancel It',
+            successMessage: 'The report was cancelled.',
+            action: (vm) => vm.confirmCancelRequest(report.reportID),
+          ),
+        ),
+        DialogButton.secondary(
+          label: 'Keep Responding',
+          icon: Icons.undo,
+          onPressed: () => _runResponseAction(
+            context,
+            ref,
+            title: 'Decline the cancellation?',
+            message: 'The report stays active and your responder carries '
+                'on. The reporter is not able to cancel it again.',
+            confirmLabel: 'Yes, Keep Responding',
+            successMessage: 'The cancellation was declined.',
+            action: (vm) => vm.declineCancelRequest(report.reportID),
+          ),
+        ),
+      ],
       if (canResume)
         DialogButton(
           label: 'Resume This Report',
@@ -1149,6 +1189,27 @@ class _ReportersCard extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: SelectableText(f.additionalInformation.trim()),
+                      ),
+                    if (f.suspectDescription.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: SelectableText(
+                          'Suspect: ${f.suspectDescription}',
+                        ),
+                      ),
+                    if (f.location != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: SelectableText(
+                          'Reporter\'s location with this update: '
+                          '${f.location!.latitude.toStringAsFixed(6)}, '
+                          '${f.location!.longitude.toStringAsFixed(6)}'
+                          '${f.locationAccuracy == null ? '' : ' (±${f.locationAccuracy!.round()} m)'}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppColors.text2,
+                          ),
+                        ),
                       ),
                     if (!f.hasDetails)
                       const Padding(

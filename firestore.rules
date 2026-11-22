@@ -275,7 +275,13 @@ service cloud.firestore {
               'nearbyReportCount', 'nearbyUpdatedAt',
               // NEW [snapshot]: the reporter's verified-profile copy is written
               // once by the verified_snapshot Cloud Functions, never by a client.
-              'reporterSnapshot'];
+              'reporterSnapshot',
+              // NEW [cancel / prank dispute]: written only by the mobile
+              // cancelReport / disputePrankReport / onPrankDisputeResolved
+              // Cloud Functions (Admin SDK). A reporter can no longer set
+              // them on their own report.
+              'cancelledAt', 'cancelRequestedAt', 'cancelledBy',
+              'prankDisputeStatus', 'prankDisputeNote'];
     }
 
     // [responses] Fields that now live on `responses`, or are derived by the
@@ -329,7 +335,30 @@ service cloud.firestore {
               && !('heldAt' in request.resource.data))
           // a held response may still receive a note
           || (before == 'held' && after == 'held'
-              && !changed.hasAny(['status', 'heldAt', 'statusBeforeHold']));
+              && !changed.hasAny(['status', 'heldAt', 'statusBeforeHold']))
+          // NEW [cancel]: confirm a reporter's cancel request on a held response
+          || (before == 'held' && after == 'cancelled'
+              && !('statusBeforeHold' in request.resource.data)
+              && !('heldAt' in request.resource.data));
+    }
+
+    // NEW [cancel]: the reporter asked to cancel (cancelRequestedAt, set by the
+    // mobile cancelReport function). A dispatcher answers it either by
+    // confirming (status -> cancelled, cancelledBy 'dispatcher') or by
+    // declining (status unchanged, cancelRequestedAt removed). These three keys
+    // can never be touched without an open request.
+    function validCancelAnswer() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let after = request.resource.data.get('status', '');
+      return !changed.hasAny(['cancelRequestedAt', 'cancelledAt', 'cancelledBy'])
+          || (resource.data.get('cancelRequestedAt', null) != null
+              && (
+                (after == 'cancelled'
+                  && request.resource.data.get('cancelledBy', '') == 'dispatcher')
+                || (after == resource.data.get('status', '')
+                  && !('cancelRequestedAt' in request.resource.data)
+                  && !changed.hasAny(['cancelledAt', 'cancelledBy']))
+              ));
     }
 
     // [responses] Notes: append one, or edit / delete ONE of the caller's own
@@ -1019,8 +1048,11 @@ service cloud.firestore {
                          'arrivedAt', 'resolvedAt', 'etaSeconds', 'etaDistanceMeters',
                          // NEW [hold]: a dispatcher parks / resumes a case.
                          'heldAt', 'statusBeforeHold',
+                         // NEW [cancel]: answer a reporter's cancel request.
+                         'cancelRequestedAt', 'cancelledAt', 'cancelledBy',
                          'dispatchNotes'])
           && validDispatcherHoldChange()
+          && validCancelAnswer()
           && dispatchNotesAppendOnly()
           && dispatchNotesOnlyWhileOpen()
         )
@@ -1034,11 +1066,42 @@ service cloud.firestore {
                          'teamID',
                          'status', 'acceptedAt', 'dispatchedAt',
                          'arrivedAt', 'resolvedAt', 'etaSeconds', 'etaDistanceMeters',
-                         'serviceID', 'serviceDistanceMeters', 'routingStatus'])
+                         'serviceID', 'serviceDistanceMeters', 'routingStatus',
+                         // NEW [cancel]
+                         'heldAt', 'statusBeforeHold',
+                         'cancelRequestedAt', 'cancelledAt', 'cancelledBy'])
+          && validCancelAnswer()
         )
       );
 
       allow delete: if isSuperAdmin();   // e.g. when a report is deleted
+    }
+
+    // NEW [prank dispute]: created by the mobile disputePrankReport callable
+    // (Admin SDK) as prank_disputes/{reportID}. A Super Admin decides it; the
+    // onPrankDisputeResolved Cloud Function then clears the flag (approved),
+    // adjusts the strike and writes the audit entry + notification.
+    match /prank_disputes/{reportId} {
+      allow read: if request.auth != null
+        && (isSuperAdmin() || request.auth.uid == resource.data.get('userID', ''));
+      allow create, delete: if false;
+      allow update: if isSuperAdmin()
+        && resource.data.get('status', '') == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'reviewedBy', 'reviewedAt', 'reviewNote'])
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time
+        && (request.resource.data.get('reviewNote', null) == null
+            || (request.resource.data.reviewNote is string
+                && request.resource.data.reviewNote.size() <= 500));
+    }
+
+    // NEW [duplicates]: written by the mobile nameDobCheck function. A
+    // possible-duplicate hint for the Super Admin reviewer; never client-written.
+    match /duplicateFlags/{uid} {
+      allow read: if isSuperAdmin();
+      allow write: if false;
     }
 
     // Responders. Behaves as before (any signed-in user may read and write,
@@ -1220,7 +1283,9 @@ service cloud.firestore {
           'counters',    // [login codes] server-only
           'loginAttempts', // [sign-in brute-force guard] server-only
           'backups',     // [backup] server-written, own rule above
-          'backup_status' // [backup] server-written, own rule above
+          'backup_status', // [backup] server-written, own rule above
+          'prank_disputes', // [prank dispute] own rule above
+          'duplicateFlags'  // [duplicates] own rule above
         ]);
     }
   }

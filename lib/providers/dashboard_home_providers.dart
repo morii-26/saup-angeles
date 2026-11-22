@@ -188,6 +188,8 @@ DispatchQueueStatus dispatchQueueStatusFor(ReportStatus? reportStatus) {
     case ReportStatus.accepted:
     case ReportStatus.held:
     case ReportStatus.resolved:
+    case ReportStatus.cancelled:
+      return DispatchQueueStatus.onCall;
     case null:
       return DispatchQueueStatus.onCall;
   }
@@ -203,6 +205,7 @@ String dispatchQueueDetailFor(ReportStatus? reportStatus, String reference) {
     ReportStatus.pending => 'Assigned • awaiting acceptance',
     ReportStatus.held => 'On hold • higher-priority call',
     ReportStatus.resolved => 'Report resolved • releasing unit',
+    ReportStatus.cancelled => 'Report cancelled • releasing unit',
     null => 'On a call',
   };
 

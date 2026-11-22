@@ -87,8 +87,8 @@ class _ResponderTrackingMapState extends ConsumerState<ResponderTrackingMap> {
   CameraPosition? _camera;
 
   LatLng get _incident => LatLng(
-        widget.report.location.latitude,
-        widget.report.location.longitude,
+        widget.report.currentLocation.latitude,
+        widget.report.currentLocation.longitude,
       );
 
   @override

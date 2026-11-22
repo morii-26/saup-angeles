@@ -281,6 +281,7 @@ class FirestoreNotificationRepository implements NotificationRepository {
       case ReportStatus.pending:
       case ReportStatus.accepted:
       case ReportStatus.held:
+      case ReportStatus.cancelled:
         return null;
     }
   }

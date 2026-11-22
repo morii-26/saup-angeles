@@ -832,7 +832,9 @@ class ReportPdfService {
     final lng = report.location.longitude;
     final mapsUrl = 'https://www.google.com/maps?q=$lat,$lng';
     final landmark = _landmarkText(report);
-    final address = data.address?.trim() ?? '';
+    final geocoded = data.address?.trim() ?? '';
+    // The address the reporter confirmed on the form wins over a geocoded pin.
+    final address = report.address.isNotEmpty ? report.address : geocoded;
 
     return _section('Incident location and landmark', [
       pw.Container(

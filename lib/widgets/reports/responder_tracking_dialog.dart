@@ -89,7 +89,7 @@ class ResponderTrackingDialog extends ConsumerWidget {
 
     final responderID = report.assignedTo;
     final trackable = report.isResponderTrackable;
-    final incident = LatLng(report.location.latitude, report.location.longitude);
+    final incident = LatLng(report.currentLocation.latitude, report.currentLocation.longitude);
 
     // Responder profile (Firestore).
     final responder = ref.watch(responderByIdProvider(responderID)).value;
@@ -313,7 +313,7 @@ class _ResponderFullMapDialog extends ConsumerWidget {
       );
     }
 
-    final incident = LatLng(report.location.latitude, report.location.longitude);
+    final incident = LatLng(report.currentLocation.latitude, report.currentLocation.longitude);
 
     return Dialog.fullscreen(
       child: ResponderTrackingMap(

@@ -51,6 +51,7 @@ class ResponseProgressTracker extends StatelessWidget {
         ReportStatus.onScene => 'On Scene',
         ReportStatus.held => 'On Hold',
         ReportStatus.resolved => 'Resolved',
+        ReportStatus.cancelled => 'Cancelled',
       };
 
   /// When each step was reached, from the response document.
@@ -61,6 +62,7 @@ class ResponseProgressTracker extends StatelessWidget {
         ReportStatus.onScene => response.arrivedAt,
         ReportStatus.held => response.heldAt,
         ReportStatus.resolved => response.resolvedAt,
+        ReportStatus.cancelled => response.cancelledAt,
       };
 
   static const _months = [
