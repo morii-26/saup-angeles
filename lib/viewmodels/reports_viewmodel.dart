@@ -130,6 +130,7 @@ class ReportViewModel extends Notifier<ReportState> {
       heldReports: split.held,
       isLoading: loaded ? false : null,
       errorMessage: loaded ? null : state.errorMessage,
+      hasLoaded: loaded ? true : null,
     );
   }
 

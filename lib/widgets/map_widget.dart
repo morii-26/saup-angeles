@@ -17,6 +17,7 @@ import '/enum/emergency_type.dart';
 import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
 import '/utils/map_circles.dart';
+import '/utils/initial_map_focus.dart';
 import '/utils/map_fit.dart';
 import '/providers/selected_incident_provider.dart';
 import '/providers/admin/map_pin_provider.dart';
@@ -65,6 +66,19 @@ class MapWidget extends ConsumerStatefulWidget {
   /// show no incidents (the dashboard home card).
   final bool showAllIncidentsButton;
 
+  /// One-time opening view. When given, the camera flies to
+  /// [InitialMapFocus.target] (the highest-priority, latest live incident) the
+  /// first time the reports have loaded, exactly once for this map instance.
+  /// With no target it stays on its default view (the station, or the Angeles
+  /// City centre when the station is unknown). Never repeated afterwards:
+  /// later incidents, filter changes or panning do not move the camera. The
+  /// buttons (All Incidents, Go to station, Go to pin) still do, on request.
+  ///
+  /// Ignored when [initialCamera] is set (Full Map carries the inline view
+  /// over) or an incident was already selected (arriving from a notification's
+  /// "Go to Live Incident").
+  final InitialMapFocus? initialFocus;
+
   const MapWidget({
     super.key,
     this.reports = const [],
@@ -76,6 +90,7 @@ class MapWidget extends ConsumerStatefulWidget {
     this.initialCamera,
     this.modalBaseline = 0,
     this.showAllIncidentsButton = false,
+    this.initialFocus,
   });
 
   @override
@@ -99,9 +114,64 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
   // station, go to pin) so the button never claims a view that was replaced.
   bool _showingAll = false;
 
+  // Initial focus is one-shot. Settled as soon as the first decision is made
+  // (moved to an incident, or nothing to move to) or the dispatcher moves the
+  // camera themselves with one of the buttons.
+  bool _initialFocusSettled = false;
+
+  // True only when the settle flew to an incident. Gates the station-driven
+  // re-centre below, which would otherwise pull the camera away from it when
+  // the station location arrives afterwards.
+  bool _initialFocusApplied = false;
+
   /// BitmapDescriptor.hueAzure (210 degrees) as a colour, for the responder
   /// pin. Advanced markers take a PinConfig rather than a hue.
   static const _responderAzure = Color(0xFF007FFF);
+
+  @override
+  void didUpdateWidget(MapWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (widget.initialFocus == oldWidget.initialFocus) return;
+
+    // Camera calls must not run while the widget tree is building.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _tryInitialFocus();
+    });
+  }
+
+  /// Applies [MapWidget.initialFocus] once. Safe to call repeatedly (from
+  /// onMapCreated and whenever the focus changes): it waits for the map and
+  /// for loaded reports, acts at most once, then does nothing for good.
+  void _tryInitialFocus() {
+    if (_initialFocusSettled) return;
+
+    final focus = widget.initialFocus;
+    final controller = _controller;
+
+    // Not opted in, or too early: wait for the map and for the first snapshot.
+    if (focus == null || controller == null || !focus.ready) return;
+
+    _initialFocusSettled = true;
+
+    // Another source already chose the view, or the dispatcher already did.
+    if (widget.initialCamera != null) return;
+    if (ref.read(selectedIncidentProvider).reportId != null) return;
+
+    final point = focus.point;
+
+    // No live incident: stay on the default view (station / Angeles City).
+    if (point == null) return;
+
+    _initialFocusApplied = true;
+    _setShowingAll(false);
+
+    controller
+        .animateCamera(CameraUpdate.newLatLngZoom(point, _focusZoom))
+        .catchError((Object e) {
+      debugPrint('[MAP] Could not focus the initial incident: $e');
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -141,6 +211,10 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
     // when the station's coordinates arrive from Firestore).
     ref.listen<MapState>(mapProvider, (previous, next) {
       if (previous?.cameraPosition == next.cameraPosition) return;
+
+      // The station's coordinates often arrive after the incidents: do not
+      // pull the camera off the incident the map just opened on.
+      if (widget.initialFocus != null && _initialFocusApplied) return;
 
       _controller?.animateCamera(
         CameraUpdate.newCameraPosition(
@@ -247,8 +321,16 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
                 final lat = selected.latitude;
                 final lng = selected.longitude;
                 if (lat != null && lng != null) {
+                  // That selection is the opening view: no automatic focus.
+                  _initialFocusSettled = true;
                   _focusOn(LatLng(lat, lng), selected.reportId);
+                  return;
                 }
+
+                // Reports usually loaded already (tab switch): focus now.
+                // Otherwise didUpdateWidget does it when the first snapshot
+                // lands.
+                _tryInitialFocus();
               },
 
               onCameraMove: (position) => _camera = position,
@@ -373,6 +455,8 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
 
     if (controller == null) return;
 
+    _initialFocusSettled = true; // an explicit camera choice wins
+
     if (_showingAll) {
       await _goToStation();
       return;
@@ -495,6 +579,9 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
   /// `emergencyServices` stream instead; the camera moves on its own when
   /// real coordinates arrive (see ref.listen above).
   Future<void> _goToStation() async {
+    _initialFocusSettled = true; // an explicit camera choice wins
+    _initialFocusApplied = false; // and the station re-centre may run again
+
     final state = ref.read(mapProvider);
 
     if (state.locationStatus == LocationStatus.fallback) {
@@ -513,6 +600,7 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
     final controller = _controller;
     if (controller == null) return;
 
+    _initialFocusSettled = true; // an explicit camera choice wins
     _setShowingAll(false);
 
     await controller.animateCamera(

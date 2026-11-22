@@ -7,6 +7,7 @@ import '/enum/report_status.dart';
 import '/enum/report_priority.dart';
 import '/enum/report_type.dart';
 import '/models/report_model.dart';
+import '/providers/initial_map_focus_provider.dart';
 import '/providers/police_dispatcher_provider.dart';
 import '/providers/selected_incident_provider.dart';
 import '/utils/app_colors.dart';
@@ -428,6 +429,8 @@ class _LiveIncidentsViewState extends ConsumerState<LiveIncidentsView> {
             reports: activeReports,
             trackResponders: true,
             showAllIncidentsButton: true,
+            // Opens on the highest-priority, latest incident, once.
+            initialFocus: ref.watch(liveIncidentsInitialFocusProvider),
             height: _mapHeight(context),
             onToggleFullScreen: _openFullMap,
             onReportTap: (report) {

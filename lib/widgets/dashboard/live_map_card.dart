@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '/providers/initial_map_focus_provider.dart';
 import '/utils/glass_theme.dart';
 import '/widgets/glass/glass_card.dart';
 import '/widgets/glass/glass_pieces.dart';
@@ -137,7 +138,12 @@ class LiveMapCard extends ConsumerWidget {
           ),
           // One station label only: MapWidget draws it (and the fallback
           // warning) itself, so nothing is layered on top here.
-          MapWidget(height: mapHeight),
+          // Opens on the highest-priority, latest live incident (see
+          // MapWidget.initialFocus); no pins are drawn here.
+          MapWidget(
+            height: mapHeight,
+            initialFocus: ref.watch(dashboardInitialFocusProvider),
+          ),
         ],
       ),
     );

@@ -17,12 +17,20 @@ class ReportState {
   final bool isLoading;
   final String? errorMessage;
 
+  /// True once the station's reports have been delivered at least once, even
+  /// when that delivery was empty. Unlike [isLoading] it is never true for the
+  /// untouched initial state and stays true across re-subscriptions, so a view
+  /// can tell "no incidents" apart from "nothing has arrived yet" (the map's
+  /// initial focus waits on it).
+  final bool hasLoaded;
+
   const ReportState({
     this.reports = const [],
     this.heldReports = const [],
     this.reporters = const {},
     this.isLoading = false,
     this.errorMessage,
+    this.hasLoaded = false,
   });
 
   ReportState copyWith({
@@ -31,6 +39,7 @@ class ReportState {
     Map<String, ReportersModel>? reporters,
     bool? isLoading,
     String? errorMessage,
+    bool? hasLoaded,
   }) {
     return ReportState(
       reports: reports ?? this.reports,
@@ -38,6 +47,7 @@ class ReportState {
       reporters: reporters ?? this.reporters,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: errorMessage,
+      hasLoaded: hasLoaded ?? this.hasLoaded,
     );
   }
 }
