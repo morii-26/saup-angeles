@@ -17,6 +17,11 @@ class EmergencyServiceModel {
   /// Null only for legacy documents saved without a location.
   final GeoPoint? location;
 
+  /// The Google Places ID, set when the station was imported or linked with
+  /// the Discover Stations tool. Read-only here: [toMap] never writes it, so
+  /// saving the edit form cannot erase it.
+  final String? placeId;
+
   const EmergencyServiceModel({
     this.id = '',
     required this.name,
@@ -25,6 +30,7 @@ class EmergencyServiceModel {
     required this.contactNumber,
     required this.isActive,
     required this.location,
+    this.placeId,
   });
 
   /// Returns null when `type` is missing or unknown so one bad document
@@ -47,6 +53,9 @@ class EmergencyServiceModel {
       contactNumber: (map['contactNumber'] as String?) ?? '',
       isActive: map['isActive'] as bool? ?? true,
       location: location is GeoPoint ? location : null,
+      placeId: map['placeId'] is String && (map['placeId'] as String).isNotEmpty
+          ? map['placeId'] as String
+          : null,
     );
   }
 

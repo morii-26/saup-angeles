@@ -1,0 +1,3304 @@
+diff --git a/functions/index.js b/functions/index.js
+index d3ff8d7..580b137 100644
+--- a/functions/index.js
++++ b/functions/index.js
+@@ -189,6 +189,14 @@ exports.syncServiceStatuses =
+ // incident (see forward_report.js).
+ exports.forwardReport = require("./forward_report").forwardReport;
+ 
++// Super Admin: discover Angeles City stations through Google Places API (New)
++// and import them into emergencyServices (see places_discovery.js). Needs the
++// GOOGLE_PLACES_API_KEY secret.
++const placesDiscovery = require("./places_discovery");
++
++exports.discoverEmergencyStations = placesDiscovery.discoverEmergencyStations;
++exports.importDiscoveredStations = placesDiscovery.importDiscoveredStations;
++
+ exports.createResponder = onCall(
+     {secrets: [SMTP_USER, SMTP_PASS]},
+     async (request) => {
+diff --git a/functions/places_client.js b/functions/places_client.js
+new file mode 100644
+index 0000000..ab649e1
+--- /dev/null
++++ b/functions/places_client.js
+@@ -0,0 +1,229 @@
++"use strict";
++
++/**
++ * Thin client for Places API (New): Text Search and Nearby Search.
++ *
++ * Runs on the server only, so the API key never reaches the browser and
++ * CORS is not an issue (the Flutter app talks to a callable, not to Google).
++ * `fetch` is injected so tests can run without the network.
++ */
++
++const {mapPlace} = require("./places_discovery_logic");
++
++const API_ROOT = "https://places.googleapis.com/v1";
++const MAX_PAGES = 3;
++const REQUEST_TIMEOUT_MS = 20000;
++
++// Pro SKU: id, displayName, formattedAddress, location, types, primaryType,
++// businessStatus. Enterprise SKU (billed higher per request): the phone
++// numbers and websiteUri. Nothing else is requested.
++const PLACE_FIELDS = Object.freeze([
++  "id",
++  "displayName",
++  "formattedAddress",
++  "location",
++  "types",
++  "primaryType",
++  "businessStatus",
++  "nationalPhoneNumber",
++  "internationalPhoneNumber",
++  "websiteUri",
++]);
++
++/**
++ * @param {boolean} paged Whether nextPageToken is needed (Text Search).
++ * @return {string} The X-Goog-FieldMask value.
++ */
++function fieldMask(paged) {
++  const fields = PLACE_FIELDS.map((f) => `places.${f}`);
++
++  if (paged) fields.push("nextPageToken");
++
++  return fields.join(",");
++}
++
++/**
++ * @param {number} ms Milliseconds.
++ * @return {Promise<void>} Resolves after the delay.
++ */
++function sleep(ms) {
++  return new Promise((resolve) => setTimeout(resolve, ms));
++}
++
++/**
++ * POSTs one request, retrying once on 429 / 5xx.
++ *
++ * @param {Function} fetchImpl fetch.
++ * @param {string} url Endpoint.
++ * @param {string} apiKey The server key.
++ * @param {string} mask X-Goog-FieldMask.
++ * @param {Object} body JSON body.
++ * @return {Promise<Object>} Parsed response.
++ */
++async function postJson(fetchImpl, url, apiKey, mask, body) {
++  let lastError = null;
++
++  for (let attempt = 0; attempt < 2; attempt++) {
++    const controller = new AbortController();
++    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
++
++    try {
++      const response = await fetchImpl(url, {
++        method: "POST",
++        headers: {
++          "Content-Type": "application/json",
++          "X-Goog-Api-Key": apiKey,
++          "X-Goog-FieldMask": mask,
++        },
++        body: JSON.stringify(body),
++        signal: controller.signal,
++      });
++
++      if (response.ok) return await response.json();
++
++      let message = `HTTP ${response.status}`;
++
++      try {
++        const data = await response.json();
++
++        if (data && data.error && data.error.message) {
++          message = data.error.message;
++        }
++      } catch (_) {
++        // Keep the HTTP status as the message.
++      }
++
++      lastError = Object.assign(new Error(message), {status: response.status});
++
++      if (response.status !== 429 && response.status < 500) throw lastError;
++    } catch (error) {
++      lastError = error.status ?
++        error : Object.assign(new Error(error.message), {status: 0});
++
++      if (lastError.status && lastError.status < 500 &&
++          lastError.status !== 429) {
++        throw lastError;
++      }
++    } finally {
++      clearTimeout(timer);
++    }
++
++    if (attempt === 0) await sleep(400);
++  }
++
++  throw lastError;
++}
++
++/**
++ * Runs one plan step and returns every place it found.
++ *
++ * @param {Object} step {kind, body, label, hint}.
++ * @param {{fetchImpl: Function, apiKey: string}} deps Dependencies.
++ * @return {Promise<{places: Array<Object>, requests: number}>} Raw places.
++ */
++async function runStep(step, deps) {
++  const places = [];
++  let requests = 0;
++
++  if (step.kind === "nearby") {
++    const data = await postJson(
++        deps.fetchImpl, `${API_ROOT}/places:searchNearby`, deps.apiKey,
++        fieldMask(false), step.body,
++    );
++
++    requests++;
++    places.push(...(data.places || []));
++
++    return {places, requests};
++  }
++
++  let pageToken = "";
++
++  for (let page = 0; page < MAX_PAGES; page++) {
++    const body = pageToken ? {...step.body, pageToken} : step.body;
++    const data = await postJson(
++        deps.fetchImpl, `${API_ROOT}/places:searchText`, deps.apiKey,
++        fieldMask(true), body,
++    );
++
++    requests++;
++    places.push(...(data.places || []));
++    pageToken = data.nextPageToken || "";
++
++    if (!pageToken) break;
++  }
++
++  return {places, requests};
++}
++
++/**
++ * Runs the whole plan (a few steps at a time) and merges the results.
++ *
++ * A failed step is recorded, not fatal, so one bad query cannot hide the
++ * rest. If EVERY step fails the first error is thrown.
++ *
++ * @param {Object} options
++ * @param {string} options.apiKey The server key.
++ * @param {Function} options.fetchImpl fetch.
++ * @param {{text: Array<Object>, nearby: Array<Object>}} options.plan Plan.
++ * @param {number} [options.concurrency] Parallel steps.
++ * @return {Promise<{found: Map<string, Object>, requests: number,
++ *     failures: Array<{label: string, status: number, message: string}>}>}
++ *     `found` maps placeId -> {place, hints}.
++ */
++async function discoverPlaces({apiKey, fetchImpl, plan, concurrency = 4}) {
++  const steps = [
++    ...plan.text.map((s) => ({...s, kind: "text"})),
++    ...plan.nearby.map((s) => ({...s, kind: "nearby"})),
++  ];
++  const found = new Map();
++  const failures = [];
++  let requests = 0;
++  let succeeded = 0;
++  let next = 0;
++  let firstError = null;
++
++  /** Worker loop: takes the next step until none are left. */
++  const worker = async () => {
++    while (next < steps.length) {
++      const step = steps[next++];
++
++      try {
++        const result = await runStep(step, {fetchImpl, apiKey});
++
++        requests += result.requests;
++        succeeded++;
++
++        for (const raw of result.places) {
++          const place = mapPlace(raw);
++
++          if (!place) continue;
++
++          const entry = found.get(place.placeId) ||
++            {place: place, hints: new Set()};
++
++          if (step.hint) entry.hints.add(step.hint);
++
++          found.set(place.placeId, entry);
++        }
++      } catch (error) {
++        firstError = firstError || error;
++        failures.push({
++          label: step.label,
++          status: error.status || 0,
++          message: error.message,
++        });
++      }
++    }
++  };
++
++  await Promise.all(
++      Array.from({length: Math.min(concurrency, steps.length)}, worker),
++  );
++
++  if (succeeded === 0 && firstError) throw firstError;
++
++  return {found, requests, failures};
++}
++
++module.exports = {discoverPlaces, fieldMask, PLACE_FIELDS, MAX_PAGES};
+diff --git a/functions/places_discovery.js b/functions/places_discovery.js
+new file mode 100644
+index 0000000..ddc9570
+--- /dev/null
++++ b/functions/places_discovery.js
+@@ -0,0 +1,379 @@
++"use strict";
++
++/**
++ * Super Admin tools that find Angeles City emergency stations through
++ * Google Places API (New) and import them into `emergencyServices`.
++ *
++ *  - discoverEmergencyStations: read-only. Calls Google, returns candidates
++ *    annotated with the existing station each one probably duplicates.
++ *  - importDiscoveredStations: writes. Creates new stations and/or links a
++ *    Google place to an existing one, in one transaction.
++ *
++ * Setup (once):
++ *   firebase functions:secrets:set GOOGLE_PLACES_API_KEY
++ * Restrict that key to "Places API (New)" in Google Cloud. Cloud Functions
++ * have no fixed IP, so restrict by API, not by IP or referrer.
++ */
++
++const {defineSecret} = require("firebase-functions/params");
++const {onCall, HttpsError} = require("firebase-functions/v2/https");
++const {getFirestore, FieldValue, GeoPoint, Timestamp} =
++  require("firebase-admin/firestore");
++
++const {adminHasPrivilege} = require("./admin_privileges");
++const {discoverPlaces} = require("./places_client");
++const logic = require("./places_discovery_logic");
++
++const GOOGLE_PLACES_API_KEY = defineSecret("GOOGLE_PLACES_API_KEY");
++
++const PRIVILEGE = "stations_management";
++const COOLDOWN_MS = 45 * 1000;
++
++/**
++ * Only a Super Admin who may manage stations can call these (same test as
++ * `adminCan('stations_management')` in firestore.rules).
++ *
++ * @param {Object} request The callable request.
++ * @param {FirebaseFirestore.Firestore} db Firestore.
++ * @return {Promise<string>} The caller's uid.
++ */
++async function requireStationsAdmin(request, db) {
++  if (!request.auth) {
++    throw new HttpsError("unauthenticated", "Sign in first.");
++  }
++
++  const snapshot = await db.collection("superAdmins")
++      .doc(request.auth.uid).get();
++
++  if (!snapshot.exists || !adminHasPrivilege(snapshot.data(), PRIVILEGE)) {
++    throw new HttpsError(
++        "permission-denied",
++        "You are not allowed to manage emergency services.",
++    );
++  }
++
++  return request.auth.uid;
++}
++
++/**
++ * @param {Object} data A station document's data.
++ * @param {string} id Its document ID.
++ * @return {Object} The flat shape findExistingMatch() expects.
++ */
++function toExisting(data, id) {
++  const loc = data.location;
++
++  return {
++    id: id,
++    name: typeof data.name === "string" ? data.name : "",
++    type: data.type,
++    placeId: typeof data.placeId === "string" ? data.placeId : "",
++    latitude: loc && typeof loc.latitude === "number" ? loc.latitude : null,
++    longitude: loc && typeof loc.longitude === "number" ? loc.longitude : null,
++  };
++}
++
++/**
++ * Google calls cost money, so a run is refused while another started less
++ * than COOLDOWN_MS ago (double-clicks, two admins at once).
++ *
++ * @param {FirebaseFirestore.Firestore} db Firestore.
++ * @param {string} uid The caller.
++ * @return {Promise<void>} Resolves when the run may start.
++ */
++async function claimRun(db, uid) {
++  const ref = db.collection("system").doc("placesDiscovery");
++
++  await db.runTransaction(async (tx) => {
++    const snapshot = await tx.get(ref);
++    const last = snapshot.exists && snapshot.data().lastRunAt;
++    const elapsed = last ? Date.now() - last.toMillis() : Infinity;
++
++    if (elapsed < COOLDOWN_MS) {
++      const wait = Math.ceil((COOLDOWN_MS - elapsed) / 1000);
++
++      throw new HttpsError(
++          "resource-exhausted",
++          `A discovery run just started. Try again in ${wait} seconds.`,
++      );
++    }
++
++    tx.set(ref, {lastRunAt: Timestamp.now(), lastRunBy: uid}, {merge: true});
++  });
++}
++
++exports.discoverEmergencyStations = onCall(
++    {secrets: [GOOGLE_PLACES_API_KEY], timeoutSeconds: 120},
++    async (request) => {
++      const db = getFirestore();
++      const uid = await requireStationsAdmin(request, db);
++
++      const apiKey = GOOGLE_PLACES_API_KEY.value();
++
++      if (!apiKey) {
++        throw new HttpsError(
++            "failed-precondition",
++            "GOOGLE_PLACES_API_KEY is not configured.",
++        );
++      }
++
++      await claimRun(db, uid);
++
++      let result;
++
++      try {
++        result = await discoverPlaces({
++          apiKey: apiKey,
++          fetchImpl: fetch,
++          plan: logic.buildSearchPlan(),
++        });
++      } catch (error) {
++        console.error("Places discovery failed", error.status, error.message);
++
++        if (error.status === 400 || error.status === 403) {
++          throw new HttpsError(
++              "failed-precondition",
++              "Google rejected the request. Check that Places API (New) " +
++              "is enabled, billing is on, and the key is allowed to use " +
++              `it. (${error.message})`,
++          );
++        }
++
++        throw new HttpsError(
++            "unavailable",
++            "Could not reach Google Places. Try again shortly.",
++        );
++      }
++
++      const snapshot = await db.collection("emergencyServices").get();
++      const existing = snapshot.docs.map((d) => toExisting(d.data(), d.id));
++      const {candidates, dropped} =
++        logic.buildCandidates(result.found.values(), existing);
++
++      return {
++        candidates: candidates,
++        stats: {
++          requests: result.requests,
++          returned: result.found.size,
++          droppedClosed: dropped.closed,
++          droppedOutsideBounds: dropped.outsideBounds,
++          droppedUnrecognised: dropped.unrecognised,
++        },
++        warnings: result.failures.map(
++            (f) => `${f.label}: ${f.message}`,
++        ).slice(0, 10),
++      };
++    },
++);
++
++/**
++ * @param {Object} outcome Result row.
++ * @return {Object} The row, with defaults for the app.
++ */
++function outcomeRow(outcome) {
++  return {stationId: "", message: "", ...outcome};
++}
++
++exports.importDiscoveredStations = onCall(
++    {timeoutSeconds: 60},
++    async (request) => {
++      const db = getFirestore();
++      const uid = await requireStationsAdmin(request, db);
++
++      const rawItems = request.data && request.data.items;
++
++      if (!Array.isArray(rawItems) || rawItems.length === 0) {
++        throw new HttpsError("invalid-argument", "Nothing to import.");
++      }
++
++      if (rawItems.length > logic.MAX_IMPORT_ITEMS) {
++        throw new HttpsError(
++            "invalid-argument",
++            `Import at most ${logic.MAX_IMPORT_ITEMS} stations at a time.`,
++        );
++      }
++
++      // Imported stations start inactive unless the admin says otherwise:
++      // an active station with no dispatcher account can still be picked
++      // for new reports.
++      const isActive = request.data.isActive === true;
++      const batchId = db.collection("system").doc().id;
++      const outcomes = [];
++      const valid = [];
++
++      for (const raw of rawItems) {
++        const checked = logic.validateImportItem(raw);
++
++        if (checked.ok) {
++          valid.push(checked.item);
++        } else {
++          outcomes.push(outcomeRow({
++            placeId: raw && typeof raw.placeId === "string" ? raw.placeId : "",
++            status: "failed",
++            message: checked.message,
++          }));
++        }
++      }
++
++      await db.runTransaction(async (tx) => {
++        // Re-read inside the transaction: the preview may be minutes old and
++        // another admin may have imported the same place since.
++        const snapshot = await tx.get(db.collection("emergencyServices"));
++        const docs = new Map(snapshot.docs.map((d) => [d.id, d.data()]));
++        const used = new Set([...docs.keys()].map((id) => id.toUpperCase()));
++        const byPlaceId = new Map();
++
++        for (const [id, data] of docs) {
++          if (typeof data.placeId === "string" && data.placeId) {
++            byPlaceId.set(data.placeId, id);
++          }
++        }
++
++        const writes = [];
++        const txOutcomes = [];
++
++        for (const item of valid) {
++          const already = byPlaceId.get(item.placeId);
++
++          if (item.action === "create") {
++            if (already) {
++              txOutcomes.push(outcomeRow({
++                placeId: item.placeId,
++                status: "skipped",
++                stationId: already,
++                message: `Already imported as ${already}.`,
++              }));
++              continue;
++            }
++
++            const stationId = item.stationId ||
++              logic.allocateStationId(item.type, used);
++
++            if (!stationId) {
++              txOutcomes.push(outcomeRow({
++                placeId: item.placeId,
++                status: "failed",
++                message: "No free Station ID left for this department.",
++              }));
++              continue;
++            }
++
++            if (used.has(stationId)) {
++              txOutcomes.push(outcomeRow({
++                placeId: item.placeId,
++                status: "failed",
++                message: `Station ID ${stationId} is already in use.`,
++              }));
++              continue;
++            }
++
++            used.add(stationId);
++            byPlaceId.set(item.placeId, stationId);
++            writes.push({
++              kind: "create",
++              ref: db.collection("emergencyServices").doc(stationId),
++              data: {
++                name: item.name,
++                type: item.type,
++                address: item.address,
++                contactNumber: item.contactNumber,
++                isActive: isActive,
++                location: new GeoPoint(item.latitude, item.longitude),
++                placeId: item.placeId,
++                source: "google_places",
++                googlePlace: {
++                  ...logic.googlePlaceFields(item),
++                  lastSyncedAt: FieldValue.serverTimestamp(),
++                },
++                importBatchId: batchId,
++                // The audit trigger reads this (the Admin SDK write has no
++                // end-user auth context).
++                createdBy: uid,
++                createdAt: FieldValue.serverTimestamp(),
++              },
++            });
++            txOutcomes.push(outcomeRow({
++              placeId: item.placeId,
++              status: "created",
++              stationId: stationId,
++              message: item.contactNumber ?
++                "" : "Created without a contact number. Add one before " +
++                "activating.",
++            }));
++            continue;
++          }
++
++          // action === "link"
++          const target = docs.get(item.linkStationId);
++
++          if (!target) {
++            txOutcomes.push(outcomeRow({
++              placeId: item.placeId,
++              status: "failed",
++              message: `Station ${item.linkStationId} no longer exists.`,
++            }));
++            continue;
++          }
++
++          if (already && already !== item.linkStationId) {
++            txOutcomes.push(outcomeRow({
++              placeId: item.placeId,
++              status: "failed",
++              message: `This place is already linked to ${already}.`,
++            }));
++            continue;
++          }
++
++          const plan = logic.planLinkUpdate(target, item);
++
++          if (!plan.ok) {
++            txOutcomes.push(outcomeRow({
++              placeId: item.placeId,
++              status: "failed",
++              message: plan.message,
++            }));
++            continue;
++          }
++
++          const update = {...plan.update};
++
++          if (update.location) {
++            update.location = new GeoPoint(
++                update.location.latitude, update.location.longitude,
++            );
++          }
++
++          byPlaceId.set(item.placeId, item.linkStationId);
++          writes.push({
++            kind: "link",
++            ref: db.collection("emergencyServices").doc(item.linkStationId),
++            data: {
++              ...update,
++              "googlePlace.primaryType": item.primaryType,
++              "googlePlace.websiteUri": item.websiteUri,
++              "googlePlace.lastSyncedAt": FieldValue.serverTimestamp(),
++              "updatedAt": FieldValue.serverTimestamp(),
++            },
++          });
++          txOutcomes.push(outcomeRow({
++            placeId: item.placeId,
++            status: "linked",
++            stationId: item.linkStationId,
++            message: plan.filled.length > 0 ?
++              `Filled blank: ${plan.filled.join(", ")}.` : "",
++          }));
++        }
++
++        for (const w of writes) {
++          if (w.kind === "create") tx.create(w.ref, w.data);
++          else tx.update(w.ref, w.data);
++        }
++
++        outcomes.push(...txOutcomes);
++      });
++
++      return {batchId, outcomes};
++    },
++);
++
++module.exports.requireStationsAdmin = requireStationsAdmin;
+diff --git a/functions/places_discovery.test.js b/functions/places_discovery.test.js
+new file mode 100644
+index 0000000..cf44b78
+--- /dev/null
++++ b/functions/places_discovery.test.js
+@@ -0,0 +1,327 @@
++/**
++ * Tests for places_discovery_logic.js and places_client.js.
++ * Run with: node --test
++ *
++ * No Firebase packages needed: neither module imports them.
++ */
++const test = require("node:test");
++const assert = require("node:assert/strict");
++const fs = require("node:fs");
++const path = require("node:path");
++
++const logic = require("./places_discovery_logic");
++const {discoverPlaces, fieldMask} = require("./places_client");
++
++const place = (over = {}) => ({
++  placeId: "p1",
++  name: "Angeles City Fire Station",
++  address: "Angeles, Pampanga",
++  latitude: 15.145,
++  longitude: 120.588,
++  types: ["fire_station"],
++  primaryType: "fire_station",
++  nationalPhone: "",
++  internationalPhone: "",
++  websiteUri: "",
++  businessStatus: "OPERATIONAL",
++  ...over,
++});
++
++test("ANGELES_BOUNDS mirrors lib/utils/angeles_city_bounds.dart", () => {
++  const dart = fs.readFileSync(
++      path.join(__dirname, "..", "lib", "utils", "angeles_city_bounds.dart"),
++      "utf8",
++  );
++  const read = (n) =>
++    Number(new RegExp(`${n}\\s*=\\s*([0-9.]+)`).exec(dart)[1]);
++
++  assert.equal(logic.ANGELES_BOUNDS.south, read("southLat"));
++  assert.equal(logic.ANGELES_BOUNDS.north, read("northLat"));
++  assert.equal(logic.ANGELES_BOUNDS.west, read("westLng"));
++  assert.equal(logic.ANGELES_BOUNDS.east, read("eastLng"));
++});
++
++test("search plan only filters on Table A types", () => {
++  const plan = logic.buildSearchPlan();
++  const used = new Set([
++    ...plan.text.map((s) => s.body.includedType).filter(Boolean),
++    ...plan.nearby.flatMap((s) => s.body.includedTypes),
++  ]);
++
++  assert.deepEqual([...used].sort(), ["fire_station", "hospital", "police"]);
++  assert.ok(!used.has("medical_center"));
++  assert.ok(plan.text.every((s) => s.body.locationRestriction.rectangle));
++});
++
++test("coverage circles are inside the API limit and cover the corners", () => {
++  const circles = logic.coverageCircles(2, 3);
++
++  assert.equal(circles.length, 6);
++  assert.ok(circles[0].radius > 0 && circles[0].radius <= 50000);
++
++  const b = logic.ANGELES_BOUNDS;
++
++  for (const [lat, lng] of [[b.south, b.west], [b.north, b.east],
++    [b.south, b.east], [b.north, b.west]]) {
++    assert.ok(circles.some((c) =>
++      logic.distanceMeters(lat, lng, c.latitude, c.longitude) <= c.radius));
++  }
++});
++
++test("classify: Google type and name agree -> high", () => {
++  const r = logic.classifyPlace(place(), null);
++
++  assert.equal(r.type, "fire");
++  assert.equal(r.confidence, "high");
++});
++
++test("classify: type only -> medium; conflict -> low", () => {
++  assert.equal(logic.classifyPlace(
++      place({name: "Station 4", types: ["police"], primaryType: "police"}),
++      null).confidence, "medium");
++
++  const c = logic.classifyPlace(
++      place({name: "BFP Sub-Station", types: ["police"],
++        primaryType: "police"}), null);
++
++  assert.equal(c.type, "police");
++  assert.equal(c.confidence, "low");
++});
++
++test("classify: medical_center counts, clinics and pharmacies do not", () => {
++  assert.equal(logic.classifyPlace(
++      place({name: "Sunrise Care", types: ["medical_center"],
++        primaryType: "medical_center"}), null).type, "medical");
++  assert.equal(logic.classifyPlace(
++      place({name: "Corner Pharmacy", types: ["pharmacy"],
++        primaryType: "pharmacy"}), null).type, null);
++  assert.equal(logic.classifyPlace(
++      place({name: "Dr. Cruz Clinic", types: ["medical_clinic"],
++        primaryType: "medical_clinic"}), null).type, null);
++});
++
++test("classify: name-only fallback and unrecognised", () => {
++  const r = logic.classifyPlace(
++      place({name: "Angeles City DRRMO", types: [], primaryType: ""}), null);
++
++  assert.equal(r.type, "medical");
++  assert.equal(r.confidence, "low");
++  assert.equal(logic.classifyPlace(
++      place({name: "Jollibee", types: ["restaurant"], primaryType: ""}),
++      null).type, null);
++});
++
++test("phone numbers normalise like PhoneNumber.normalize", () => {
++  assert.equal(logic.normalizeContactNumber("(045) 322 1234"), "0453221234");
++  assert.equal(logic.normalizeContactNumber("0917 123 4567"), "09171234567");
++  assert.equal(logic.normalizeContactNumber("+63 917 123 4567"),
++      "09171234567");
++  assert.equal(logic.normalizeContactNumber("+1 202 555 0100"), "");
++  assert.equal(logic.normalizeContactNumber("call us"), "");
++  assert.equal(logic.normalizeContactNumber("117"), "117");
++  assert.equal(logic.normalizeContactNumber(""), "");
++});
++
++test("phone falls back to the international number", () => {
++  assert.equal(logic.contactFromPlace(place({
++    nationalPhone: "n/a", internationalPhone: "+63 45 322 1234",
++  })), "0453221234");
++});
++
++test("name tokens drop filler words", () => {
++  assert.deepEqual(logic.nameTokens("Angeles City Fire Station"), ["fire"]);
++  assert.deepEqual(logic.nameTokens("Café Station 2"), ["cafe", "2"]);
++});
++
++const existing = [
++  {id: "BFP-01", name: "Angeles City Fire Station", type: "fire",
++    placeId: "", latitude: 15.1450, longitude: 120.5880},
++  {id: "ACPO-04", name: "Police Station 4", type: "police",
++    placeId: "gp-9", latitude: 15.15, longitude: 120.59},
++  {id: "BFP-02", name: "Legacy Station", type: "fire",
++    placeId: "", latitude: null, longitude: null},
++];
++
++test("match: placeId is exact regardless of name or type", () => {
++  const m = logic.findExistingMatch(
++      {placeId: "gp-9", name: "Renamed", type: "medical",
++        latitude: 15.2, longitude: 120.6}, existing);
++
++  assert.equal(m.stationId, "ACPO-04");
++  assert.equal(m.strength, "exact");
++});
++
++test("match: same name nearby is strong", () => {
++  const m = logic.findExistingMatch(
++      place({placeId: "new", name: "BFP Angeles City Fire Station",
++        type: "fire"}), existing);
++
++  assert.equal(m.stationId, "BFP-01");
++  assert.equal(m.strength, "strong");
++});
++
++test("match: same name far away is only possible", () => {
++  const m = logic.findExistingMatch(
++      {placeId: "x", name: "Angeles City Fire Station", type: "fire",
++        latitude: 15.19, longitude: 120.63}, existing);
++
++  assert.equal(m.strength, "possible");
++});
++
++test("match: legacy station without location matches by name", () => {
++  const m = logic.findExistingMatch(
++      {placeId: "x", name: "Legacy Station", type: "fire",
++        latitude: 15.12, longitude: 120.6}, existing);
++
++  assert.equal(m.stationId, "BFP-02");
++  assert.equal(m.strength, "strong");
++});
++
++test("match: different type is never matched by name", () => {
++  assert.equal(logic.findExistingMatch(
++      {placeId: "x", name: "Angeles City Fire Station", type: "police",
++        latitude: 15.145, longitude: 120.588}, existing), null);
++});
++
++test("buildCandidates filters closed, outside and unrecognised", () => {
++  const entries = [
++    place({placeId: "a"}),
++    place({placeId: "b", businessStatus: "CLOSED_PERMANENTLY"}),
++    place({placeId: "c", latitude: 14.5, longitude: 121.0}),
++    place({placeId: "d", name: "Jollibee", types: ["restaurant"],
++      primaryType: ""}),
++  ].map((p) => ({place: p, hints: new Set()}));
++  const {candidates, dropped} = logic.buildCandidates(entries, []);
++
++  assert.equal(candidates.length, 1);
++  assert.deepEqual(dropped, {closed: 1, outsideBounds: 1, unrecognised: 1});
++  assert.equal(candidates[0].addressMentionsAngeles, true);
++});
++
++test("station IDs are allocated per prefix and fit the pattern", () => {
++  const used = new Set(["BFP-01", "BFP-03", "ACPO-04"]);
++
++  assert.equal(logic.allocateStationId("fire", used), "BFP-04");
++  assert.equal(logic.allocateStationId("police", used), "ACPO-05");
++  assert.equal(logic.allocateStationId("medical", used), "MED-01");
++
++  for (const t of logic.STATION_TYPES) {
++    assert.match(logic.allocateStationId(t, new Set()),
++        logic.STATION_ID_PATTERN);
++  }
++
++  const full = new Set(["BFP-999"]);
++
++  assert.equal(logic.allocateStationId("fire", full), null);
++});
++
++test("validateImportItem enforces the rules the app enforces", () => {
++  const ok = {action: "create", placeId: "p", name: "Angeles Fire",
++    address: "x", latitude: 15.14, longitude: 120.58, type: "fire",
++    contactNumber: "(045) 322 1234"};
++  const good = logic.validateImportItem(ok);
++
++  assert.ok(good.ok);
++  assert.equal(good.item.contactNumber, "0453221234");
++  assert.equal(good.item.address, "Angeles City, Pampanga");
++
++  assert.equal(logic.validateImportItem({...ok, type: "x"}).ok, false);
++  assert.equal(logic.validateImportItem({...ok, name: "ab"}).ok, false);
++  assert.equal(logic.validateImportItem({...ok, latitude: 14}).ok, false);
++  assert.equal(logic.validateImportItem({...ok, stationId: "bad"}).ok, false);
++  assert.equal(logic.validateImportItem({...ok, stationId: "bfp-07"})
++      .item.stationId, "BFP-07");
++  assert.equal(logic.validateImportItem({...ok, action: "link"}).ok, false);
++  assert.ok(logic.validateImportItem(
++      {...ok, action: "link", linkStationId: "BFP-01", type: ""}).ok);
++});
++
++test("link never overwrites what the Super Admin set", () => {
++  const item = {placeId: "p", latitude: 15.14, longitude: 120.58,
++    address: "Google address", contactNumber: "0453221234"};
++  const full = logic.planLinkUpdate({
++    name: "Custom", contactNumber: "117", address: "Mine",
++    location: {latitude: 15.1, longitude: 120.5}, isActive: false,
++  }, item);
++
++  assert.deepEqual(full.update, {placeId: "p", source: "google_places_linked"});
++  assert.deepEqual(full.filled, []);
++
++  const blank = logic.planLinkUpdate({name: "Legacy", contactNumber: ""}, item);
++
++  assert.deepEqual(blank.filled.sort(), ["address", "contactNumber",
++    "location"]);
++  assert.ok(!("name" in blank.update) && !("isActive" in blank.update));
++
++  assert.equal(logic.planLinkUpdate({placeId: "other"}, item).ok, false);
++});
++
++// --- client -----------------------------------------------------------
++
++const json = (data, status = 200) => ({
++  ok: status < 300, status, json: async () => data,
++});
++const raw = (id, extra = {}) => ({
++  id, displayName: {text: `Place ${id}`}, formattedAddress: "Angeles",
++  location: {latitude: 15.14, longitude: 120.58}, types: ["police"],
++  primaryType: "police", ...extra,
++});
++
++test("field mask asks only for the listed fields", () => {
++  const mask = fieldMask(true);
++
++  assert.match(mask, /places\.nationalPhoneNumber/);
++  assert.match(mask, /nextPageToken/);
++  assert.ok(!mask.includes("*"));
++  assert.ok(!fieldMask(false).includes("nextPageToken"));
++});
++
++test("discoverPlaces paginates, merges and records hints", async () => {
++  const calls = [];
++  const fetchImpl = async (url, init) => {
++    const body = JSON.parse(init.body);
++
++    calls.push({url, body, headers: init.headers});
++
++    if (url.endsWith("searchText")) {
++      return body.pageToken ?
++        json({places: [raw("b")]}) :
++        json({places: [raw("a")], nextPageToken: "t2"});
++    }
++
++    return json({places: [raw("a")]});
++  };
++  const plan = {
++    text: [{label: "t", hint: "police", body: {textQuery: "q"}}],
++    nearby: [{label: "n", hint: "police", body: {includedTypes: ["police"]}}],
++  };
++  const r = await discoverPlaces({apiKey: "K", fetchImpl, plan});
++
++  assert.equal(r.requests, 3);
++  assert.equal(r.found.size, 2);
++  assert.ok(r.found.get("a").hints.has("police"));
++  assert.equal(calls[0].headers["X-Goog-Api-Key"], "K");
++  assert.ok(calls.some((c) => c.body.pageToken === "t2"));
++});
++
++test("one failing step is a warning; all failing throws", async () => {
++  const plan = {
++    text: [{label: "bad", hint: null, body: {}},
++      {label: "good", hint: null, body: {}}],
++    nearby: [],
++  };
++  let n = 0;
++  const partial = await discoverPlaces({
++    apiKey: "K", plan,
++    fetchImpl: async () => (n++ === 0 ?
++      json({error: {message: "nope"}}, 403) : json({places: [raw("a")]})),
++  });
++
++  assert.equal(partial.failures.length, 1);
++  assert.equal(partial.found.size, 1);
++
++  await assert.rejects(discoverPlaces({
++    apiKey: "K", plan,
++    fetchImpl: async () => json({error: {message: "denied"}}, 403),
++  }), /denied/);
++});
+diff --git a/functions/places_discovery_logic.js b/functions/places_discovery_logic.js
+new file mode 100644
+index 0000000..5d8e37d
+--- /dev/null
++++ b/functions/places_discovery_logic.js
+@@ -0,0 +1,810 @@
++"use strict";
++
++/**
++ * Pure helpers behind the Google Places station discovery and import.
++ * No network, no Firestore: everything here is unit-tested (see
++ * places_discovery.test.js).
++ *
++ * The callables that use these live in places_discovery.js; the HTTP client
++ * is places_client.js.
++ */
++
++/**
++ * The box discovery is restricted to.
++ *
++ * MIRROR of lib/utils/angeles_city_bounds.dart. places_discovery.test.js
++ * fails when the two drift.
++ */
++const ANGELES_BOUNDS = Object.freeze({
++  south: 15.1050,
++  west: 120.5200,
++  north: 15.1950,
++  east: 120.6400,
++});
++
++const STATION_TYPES = Object.freeze(["medical", "police", "fire"]);
++
++/**
++ * Station ID prefixes for imported stations. IDs must match
++ * STATION_ID_PATTERN (the same rule as firestore.rules and
++ * Validators.stationId). The Super Admin can override an ID in the review
++ * dialog, so these are only the suggested scheme.
++ */
++const STATION_ID_PREFIX = Object.freeze({
++  fire: "BFP",
++  police: "ACPO",
++  medical: "MED",
++});
++
++const STATION_ID_PATTERN = /^[A-Z]{2,10}-[0-9]{2,3}$/;
++
++/** MIRROR of stationContactOk() in firestore.rules. */
++const CONTACT_PATTERN = /^(09[0-9]{9}|0[2-8][0-9]{7,8}|[0-9]{3,4})$/;
++
++const MAX_IMPORT_ITEMS = 100;
++
++const METERS_PER_DEGREE_LAT = 110574;
++const METERS_PER_DEGREE_LNG_EQUATOR = 111320;
++
++// Match distances (metres).
++const SAME_NAME_RADIUS_M = 500;
++const NEARBY_RADIUS_M = 75;
++
++// ---------------------------------------------------------------------------
++// Geometry
++// ---------------------------------------------------------------------------
++
++/**
++ * @param {number} lat Latitude.
++ * @param {number} lng Longitude.
++ * @return {boolean} True when the point is inside ANGELES_BOUNDS.
++ */
++function inBounds(lat, lng) {
++  return Number.isFinite(lat) && Number.isFinite(lng) &&
++    lat >= ANGELES_BOUNDS.south && lat <= ANGELES_BOUNDS.north &&
++    lng >= ANGELES_BOUNDS.west && lng <= ANGELES_BOUNDS.east;
++}
++
++/**
++ * Great-circle distance.
++ *
++ * @param {number} aLat Latitude of point A.
++ * @param {number} aLng Longitude of point A.
++ * @param {number} bLat Latitude of point B.
++ * @param {number} bLng Longitude of point B.
++ * @return {number} Metres.
++ */
++function distanceMeters(aLat, aLng, bLat, bLng) {
++  const rad = Math.PI / 180;
++  const dLat = (bLat - aLat) * rad;
++  const dLng = (bLng - aLng) * rad;
++  const h = Math.sin(dLat / 2) ** 2 +
++    Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLng / 2) ** 2;
++
++  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
++}
++
++// ---------------------------------------------------------------------------
++// Search plan
++// ---------------------------------------------------------------------------
++
++/**
++ * Circles that together cover ANGELES_BOUNDS (Nearby Search returns at most
++ * 20 places per call, so one big circle would miss stations).
++ *
++ * @param {number} rows Grid rows.
++ * @param {number} cols Grid columns.
++ * @return {Array<{latitude: number, longitude: number, radius: number}>}
++ *     The circles.
++ */
++function coverageCircles(rows, cols) {
++  const {south, west, north, east} = ANGELES_BOUNDS;
++  const dLat = (north - south) / rows;
++  const dLng = (east - west) / cols;
++  const midLat = (south + north) / 2;
++  const cellHeightM = dLat * METERS_PER_DEGREE_LAT;
++  const cellWidthM = dLng * METERS_PER_DEGREE_LNG_EQUATOR *
++    Math.cos(midLat * Math.PI / 180);
++  // Half the cell diagonal covers the whole cell; 5% margin for rounding.
++  const radius = Math.ceil(0.5 * Math.hypot(cellHeightM, cellWidthM) * 1.05);
++  const circles = [];
++
++  for (let r = 0; r < rows; r++) {
++    for (let c = 0; c < cols; c++) {
++      circles.push({
++        latitude: south + dLat * (r + 0.5),
++        longitude: west + dLng * (c + 0.5),
++        radius: radius,
++      });
++    }
++  }
++
++  return circles;
++}
++
++/**
++ * Every Places API (New) request one discovery run makes.
++ *
++ * Only Table A types are used as filters (fire_station, police, hospital):
++ * medical_center and medical_clinic are response-only types and would be
++ * rejected in includedTypes. Free-text queries catch local rescue / DRRMO /
++ * medical-center listings that have no Table A type; their results are kept
++ * only when classifyPlace() recognises them.
++ *
++ * @return {{text: Array<Object>, nearby: Array<Object>}} Steps. Each has a
++ *     `label`, a request `body` and a `hint` (the station type a strictly
++ *     typed query implies, or null).
++ */
++function buildSearchPlan() {
++  const rectangle = {
++    low: {latitude: ANGELES_BOUNDS.south, longitude: ANGELES_BOUNDS.west},
++    high: {latitude: ANGELES_BOUNDS.north, longitude: ANGELES_BOUNDS.east},
++  };
++  const common = {languageCode: "en", regionCode: "PH"};
++
++  const typedQueries = [
++    ["fire station in Angeles City, Pampanga", "fire_station", "fire"],
++    ["police station in Angeles City, Pampanga", "police", "police"],
++    ["hospital in Angeles City, Pampanga", "hospital", "medical"],
++  ];
++  const freeQueries = [
++    "Bureau of Fire Protection Angeles City",
++    "Angeles City Police Office PNP",
++    "Angeles City DRRMO rescue",
++    "medical center in Angeles City, Pampanga",
++    "emergency ambulance rescue Angeles City",
++  ];
++
++  const text = [
++    ...typedQueries.map(([query, includedType, hint]) => ({
++      label: `text:${includedType}`,
++      hint: hint,
++      body: {
++        ...common,
++        textQuery: query,
++        includedType: includedType,
++        strictTypeFiltering: true,
++        locationRestriction: {rectangle: rectangle},
++        pageSize: 20,
++      },
++    })),
++    ...freeQueries.map((query) => ({
++      label: `text:${query}`,
++      hint: null,
++      body: {
++        ...common,
++        textQuery: query,
++        locationRestriction: {rectangle: rectangle},
++        pageSize: 20,
++      },
++    })),
++  ];
++
++  const nearby = [];
++
++  for (const [, includedType, hint] of typedQueries) {
++    for (const circle of coverageCircles(2, 3)) {
++      nearby.push({
++        label: `nearby:${includedType}`,
++        hint: hint,
++        body: {
++          ...common,
++          includedTypes: [includedType],
++          maxResultCount: 20,
++          rankPreference: "DISTANCE",
++          locationRestriction: {
++            circle: {
++              center: {
++                latitude: circle.latitude,
++                longitude: circle.longitude,
++              },
++              radius: circle.radius,
++            },
++          },
++        },
++      });
++    }
++  }
++
++  return {text, nearby};
++}
++
++// ---------------------------------------------------------------------------
++// Place mapping, classification, phone
++// ---------------------------------------------------------------------------
++
++/**
++ * Turns one Places API (New) place into the flat shape used here, or null
++ * when it has no usable id / coordinates.
++ *
++ * @param {Object} raw A `places[]` entry.
++ * @return {?Object} The flat place.
++ */
++function mapPlace(raw) {
++  if (!raw || typeof raw.id !== "string" || raw.id.length === 0) return null;
++
++  const loc = raw.location;
++
++  if (!loc || !Number.isFinite(loc.latitude) ||
++      !Number.isFinite(loc.longitude)) {
++    return null;
++  }
++
++  const display = raw.displayName && typeof raw.displayName.text === "string" ?
++    raw.displayName.text : "";
++
++  return {
++    placeId: raw.id,
++    name: cleanText(display),
++    address: cleanText(raw.formattedAddress || ""),
++    latitude: loc.latitude,
++    longitude: loc.longitude,
++    types: Array.isArray(raw.types) ? raw.types.filter(isString) : [],
++    primaryType: isString(raw.primaryType) ? raw.primaryType : "",
++    nationalPhone: isString(raw.nationalPhoneNumber) ?
++      raw.nationalPhoneNumber : "",
++    internationalPhone: isString(raw.internationalPhoneNumber) ?
++      raw.internationalPhoneNumber : "",
++    websiteUri: isString(raw.websiteUri) ? raw.websiteUri : "",
++    businessStatus: isString(raw.businessStatus) ? raw.businessStatus : "",
++  };
++}
++
++/**
++ * @param {*} value Anything.
++ * @return {boolean} True for a string.
++ */
++function isString(value) {
++  return typeof value === "string";
++}
++
++/**
++ * Same clean-up as Validators.clean in the app: control characters become
++ * spaces, runs of whitespace collapse, ends are trimmed.
++ *
++ * @param {*} value Text.
++ * @return {string} Cleaned text.
++ */
++function cleanText(value) {
++  // eslint-disable-next-line no-control-regex
++  return String(value || "").replace(/[\u0000-\u001F\u007F]/g, " ")
++      .replace(/\s+/g, " ").trim();
++}
++
++const TYPE_RULES = Object.freeze([
++  {
++    type: "fire",
++    googleTypes: ["fire_station"],
++    name: new RegExp(
++        "\\b(bfp|bureau of fire|" +
++        "fire\\s*(station|department|marshal|sub-?station))\\b", "i"),
++  },
++  {
++    type: "police",
++    googleTypes: ["police"],
++    name: /\b(pnp|acpo|police|pcp)\b/i,
++  },
++  {
++    type: "medical",
++    googleTypes: ["hospital", "general_hospital", "medical_center"],
++    name: new RegExp(
++        "\\b(hospital|ospital|medical (center|centre)|drrmo|rescue|" +
++        "ambulance|red cross)\\b", "i"),
++  },
++]);
++
++/**
++ * Infers the department (our `type`) of a place.
++ *
++ * Google's types win; the name is a fallback and a cross-check.
++ * medical_clinic, doctor, pharmacy etc. are deliberately NOT medical
++ * stations.
++ *
++ * @param {Object} place A mapPlace() result.
++ * @param {?string} hint Station type implied by a strictly typed query.
++ * @return {{type: ?string, confidence: string, reason: string}} Type is null
++ *     when nothing recognises the place. Confidence is high, medium or low.
++ */
++function classifyPlace(place, hint) {
++  const googleTypes = new Set(place.types);
++
++  if (place.primaryType) googleTypes.add(place.primaryType);
++
++  const typeHits = TYPE_RULES.filter(
++      (rule) => rule.googleTypes.some((t) => googleTypes.has(t)),
++  );
++  const nameHits = TYPE_RULES.filter((rule) => rule.name.test(place.name));
++
++  if (typeHits.length > 0) {
++    const byPrimary = typeHits.find(
++        (rule) => rule.googleTypes.includes(place.primaryType),
++    );
++    const chosen = byPrimary || typeHits[0];
++    const nameAgrees = nameHits.some((rule) => rule.type === chosen.type);
++
++    if (nameAgrees) {
++      return {
++        type: chosen.type,
++        confidence: "high",
++        reason: "Google category and station name agree.",
++      };
++    }
++
++    if (nameHits.length === 0) {
++      return {
++        type: chosen.type,
++        confidence: "medium",
++        reason: "From Google's place category.",
++      };
++    }
++
++    return {
++      type: chosen.type,
++      confidence: "low",
++      reason: `Google says ${chosen.type} but the name suggests ` +
++        `${nameHits[0].type}. Check it.`,
++    };
++  }
++
++  if (hint && STATION_TYPES.includes(hint)) {
++    return {
++      type: hint,
++      confidence: "low",
++      reason: "Matched a search for this department only.",
++    };
++  }
++
++  if (nameHits.length === 1) {
++    return {
++      type: nameHits[0].type,
++      confidence: "low",
++      reason: "Guessed from the name only.",
++    };
++  }
++
++  return {type: null, confidence: "low", reason: "Not recognised."};
++}
++
++/**
++ * @param {*} raw A phone number as Google formats it ("(045) 322 1234").
++ * @return {boolean} True when it is a valid station contact in canonical
++ *     digits.
++ */
++function isValidStationContact(raw) {
++  return CONTACT_PATTERN.test(String(raw));
++}
++
++/**
++ * Reduces a phone number to the canonical digits the app stores (mirror of
++ * PhoneNumber.normalize in validators.dart), or "" when it is not a number
++ * firestore.rules would accept.
++ *
++ * @param {*} raw The number as Google returned it.
++ * @return {string} Canonical digits, or "".
++ */
++function normalizeContactNumber(raw) {
++  const text = String(raw || "").trim();
++
++  if (text.length === 0 || !/^\+?[0-9()\-\s]+$/.test(text)) return "";
++
++  let digits = text.replace(/\D/g, "");
++
++  if (text.startsWith("+")) {
++    if (!digits.startsWith("63")) return "";
++
++    digits = "0" + digits.slice(2);
++  } else if (digits.startsWith("63") && digits.length === 12) {
++    digits = "0" + digits.slice(2);
++  }
++
++  return isValidStationContact(digits) ? digits : "";
++}
++
++/**
++ * @param {Object} place A mapPlace() result.
++ * @return {string} The first usable contact number, or "".
++ */
++function contactFromPlace(place) {
++  return normalizeContactNumber(place.nationalPhone) ||
++    normalizeContactNumber(place.internationalPhone);
++}
++
++// ---------------------------------------------------------------------------
++// Duplicate detection
++// ---------------------------------------------------------------------------
++
++const NAME_NOISE = new Set([
++  "the", "of", "and", "city", "angeles", "pampanga", "philippines",
++  "station", "office", "ph",
++]);
++
++/**
++ * @param {string} text A station name.
++ * @return {Array<string>} Lower-case, accent-free tokens without filler
++ *     words ("Angeles City Fire Station" -> ["fire"]).
++ */
++function nameTokens(text) {
++  return String(text || "")
++      .normalize("NFD")
++      .replace(/[\u0300-\u036f]/g, "")
++      .toLowerCase()
++      .replace(/[^a-z0-9]+/g, " ")
++      .split(" ")
++      .filter((t) => t.length > 0 && !NAME_NOISE.has(t));
++}
++
++/**
++ * @param {Array<string>} a Tokens.
++ * @param {Array<string>} b Tokens.
++ * @return {number} Jaccard overlap, 0..1.
++ */
++function tokenOverlap(a, b) {
++  const sa = new Set(a);
++  const sb = new Set(b);
++
++  if (sa.size === 0 || sb.size === 0) return 0;
++
++  let shared = 0;
++
++  for (const t of sa) if (sb.has(t)) shared++;
++
++  return shared / (sa.size + sb.size - shared);
++}
++
++const STRENGTH_RANK = Object.freeze({exact: 3, strong: 2, possible: 1});
++
++/**
++ * Finds the existing station a discovered place most likely is.
++ *
++ * - exact: the station already carries this Google placeId.
++ * - strong: same type and the same name (within 500 m, or the station has no
++ *   location), or a similar name within 75 m.
++ * - possible: same name far away, or same type within 75 m under another
++ *   name. Shown as a warning; never merged automatically.
++ *
++ * @param {Object} candidate {placeId, name, type, latitude, longitude}.
++ * @param {Array<Object>} existing {id, name, type, placeId, latitude,
++ *     longitude} for every emergencyServices document.
++ * @return {?Object} {stationId, stationName, strength, matchedBy,
++ *     distanceMeters} or null.
++ */
++function findExistingMatch(candidate, existing) {
++  const candTokens = nameTokens(candidate.name);
++  const candKey = candTokens.join(" ");
++  let best = null;
++
++  /**
++   * @param {Object} station The existing station.
++   * @param {string} strength exact, strong or possible.
++   * @param {string} matchedBy Why.
++   * @param {?number} distance Metres, or null.
++   */
++  const consider = (station, strength, matchedBy, distance) => {
++    const better = best === null ||
++      STRENGTH_RANK[strength] > STRENGTH_RANK[best.strength] ||
++      (STRENGTH_RANK[strength] === STRENGTH_RANK[best.strength] &&
++        distance !== null &&
++        (best.distanceMeters === null || distance < best.distanceMeters));
++
++    if (!better) return;
++
++    best = {
++      stationId: station.id,
++      stationName: station.name,
++      strength: strength,
++      matchedBy: matchedBy,
++      distanceMeters: distance === null ? null : Math.round(distance),
++    };
++  };
++
++  for (const station of existing) {
++    if (station.placeId && station.placeId === candidate.placeId) {
++      consider(station, "exact", "placeId", null);
++      continue;
++    }
++
++    if (station.type !== candidate.type) continue;
++
++    const hasLocation = Number.isFinite(station.latitude) &&
++      Number.isFinite(station.longitude);
++    const distance = hasLocation ?
++      distanceMeters(
++          candidate.latitude, candidate.longitude,
++          station.latitude, station.longitude,
++      ) : null;
++    const stationTokens = nameTokens(station.name);
++    const sameName = candKey.length > 0 &&
++      candKey === stationTokens.join(" ");
++    const similar = tokenOverlap(candTokens, stationTokens) >= 0.5;
++
++    if (sameName && distance === null) {
++      consider(station, "strong", "name", null);
++    } else if (sameName && distance <= SAME_NAME_RADIUS_M) {
++      consider(station, "strong", "nameAndLocation", distance);
++    } else if (distance !== null && distance <= NEARBY_RADIUS_M && similar) {
++      consider(station, "strong", "nearbySimilarName", distance);
++    } else if (sameName) {
++      consider(station, "possible", "name", distance);
++    } else if (distance !== null && distance <= NEARBY_RADIUS_M) {
++      consider(station, "possible", "nearby", distance);
++    }
++  }
++
++  return best;
++}
++
++// ---------------------------------------------------------------------------
++// Turning raw results into review candidates
++// ---------------------------------------------------------------------------
++
++/**
++ * Filters, classifies and annotates raw places for the review dialog.
++ *
++ * @param {Iterable<{place: Object, hints: Set<string>}>} found Places keyed
++ *     by id, each with the type hints of the strict queries that returned it.
++ * @param {Array<Object>} existing Existing stations (see findExistingMatch).
++ * @return {{candidates: Array<Object>, dropped: Object}} Sorted candidates
++ *     and counts of what was dropped and why.
++ */
++function buildCandidates(found, existing) {
++  const dropped = {closed: 0, outsideBounds: 0, unrecognised: 0};
++  const candidates = [];
++
++  for (const {place, hints} of found) {
++    if (place.businessStatus === "CLOSED_PERMANENTLY") {
++      dropped.closed++;
++      continue;
++    }
++
++    if (!inBounds(place.latitude, place.longitude)) {
++      dropped.outsideBounds++;
++      continue;
++    }
++
++    if (place.name.length === 0) {
++      dropped.unrecognised++;
++      continue;
++    }
++
++    const hint = hints.size === 1 ? [...hints][0] : null;
++    const cls = classifyPlace(place, hint);
++
++    if (cls.type === null) {
++      dropped.unrecognised++;
++      continue;
++    }
++
++    const base = {
++      placeId: place.placeId,
++      name: place.name,
++      address: place.address,
++      latitude: place.latitude,
++      longitude: place.longitude,
++      contactNumber: contactFromPlace(place),
++      phoneRaw: place.nationalPhone || place.internationalPhone,
++      websiteUri: place.websiteUri,
++      primaryType: place.primaryType,
++      types: place.types.slice(0, 20),
++      type: cls.type,
++      confidence: cls.confidence,
++      reason: cls.reason,
++      // The box also takes in parts of Mabalacat, Magalang and Porac.
++      addressMentionsAngeles: /angeles/i.test(place.address),
++    };
++
++    candidates.push({
++      ...base,
++      match: findExistingMatch(base, existing),
++    });
++  }
++
++  const typeOrder = {fire: 0, police: 1, medical: 2};
++
++  candidates.sort((a, b) =>
++    (typeOrder[a.type] - typeOrder[b.type]) || a.name.localeCompare(b.name),
++  );
++
++  return {candidates, dropped};
++}
++
++// ---------------------------------------------------------------------------
++// Import
++// ---------------------------------------------------------------------------
++
++/**
++ * Next free Station ID for a department, e.g. BFP-03.
++ *
++ * @param {string} type fire, police or medical.
++ * @param {Set<string>} usedIds Upper-case IDs already in use (the caller adds
++ *     each ID it allocates).
++ * @return {?string} The ID, or null when 01..999 are all taken.
++ */
++function allocateStationId(type, usedIds) {
++  const prefix = STATION_ID_PREFIX[type];
++  const pattern = new RegExp(`^${prefix}-([0-9]{2,3})$`);
++  let highest = 0;
++
++  for (const id of usedIds) {
++    const m = pattern.exec(id);
++
++    if (m) highest = Math.max(highest, Number(m[1]));
++  }
++
++  for (let n = highest + 1; n <= 999; n++) {
++    const id = `${prefix}-${String(n).padStart(2, "0")}`;
++
++    if (!usedIds.has(id)) return id;
++  }
++
++  return null;
++}
++
++/**
++ * Validates and cleans one import item sent by the app. The app is trusted
++ * no more than any client: firestore.rules would reject bad values on a
++ * direct write, so the same limits apply here (the Admin SDK bypasses
++ * rules).
++ *
++ * @param {Object} raw One item.
++ * @return {{ok: boolean, item: ?Object, message: string}} The cleaned item.
++ */
++function validateImportItem(raw) {
++  const fail = (message) => ({ok: false, item: null, message});
++
++  if (!raw || typeof raw !== "object") return fail("Invalid item.");
++
++  const action = raw.action;
++
++  if (action !== "create" && action !== "link") {
++    return fail("Unknown action.");
++  }
++
++  const placeId = cleanText(raw.placeId);
++
++  if (placeId.length === 0 || placeId.length > 300) {
++    return fail("Missing Google place ID.");
++  }
++
++  const stationName = cleanText(raw.name).slice(0, 100);
++
++  if (stationName.length < 3) return fail("Name is too short.");
++
++  const lat = Number(raw.latitude);
++  const lng = Number(raw.longitude);
++
++  if (!inBounds(lat, lng)) return fail("Outside Angeles City bounds.");
++
++  const type = raw.type;
++
++  if (action === "create" && !STATION_TYPES.includes(type)) {
++    return fail("Choose a department.");
++  }
++
++  let address = cleanText(raw.address).slice(0, 250);
++
++  if (address.length < 5) address = "Angeles City, Pampanga";
++
++  let stationId = "";
++
++  if (action === "create" && raw.stationId) {
++    stationId = String(raw.stationId).trim().toUpperCase();
++
++    if (!STATION_ID_PATTERN.test(stationId)) {
++      return fail("Station ID must look like ACPO-04.");
++    }
++  }
++
++  let linkStationId = "";
++
++  if (action === "link") {
++    linkStationId = String(raw.linkStationId || "").trim();
++
++    if (linkStationId.length === 0) return fail("Pick the station to link.");
++  }
++
++  return {
++    ok: true,
++    message: "",
++    item: {
++      action: action,
++      placeId: placeId,
++      name: stationName,
++      address: address,
++      latitude: lat,
++      longitude: lng,
++      type: STATION_TYPES.includes(type) ? type : "",
++      contactNumber: normalizeContactNumber(raw.contactNumber),
++      primaryType: cleanText(raw.primaryType).slice(0, 80),
++      websiteUri: cleanText(raw.websiteUri).slice(0, 500),
++      stationId: stationId,
++      linkStationId: linkStationId,
++    },
++  };
++}
++
++/**
++ * The Google-owned fields stored beside a station. Plain values only; the
++ * caller adds the server timestamp.
++ *
++ * @param {Object} item A validated import item.
++ * @return {Object} `googlePlace` without its timestamp.
++ */
++function googlePlaceFields(item) {
++  return {
++    primaryType: item.primaryType,
++    websiteUri: item.websiteUri,
++  };
++}
++
++/**
++ * What linking a Google place to an EXISTING station may change.
++ *
++ * Never touched: name, type, isActive, document ID, credentials, anything
++ * not listed here. A blank field is filled; a field the Super Admin already
++ * set is left alone.
++ *
++ * @param {Object} existing The station's current data.
++ * @param {Object} item A validated "link" item.
++ * @return {{ok: boolean, message: string, update: ?Object,
++ *     filled: Array<string>}} The plain-field update.
++ */
++function planLinkUpdate(existing, item) {
++  if (existing.placeId && existing.placeId !== item.placeId) {
++    return {
++      ok: false,
++      message: "Already linked to a different Google place.",
++      update: null,
++      filled: [],
++    };
++  }
++
++  const update = {placeId: item.placeId};
++  const filled = [];
++
++  if (!existing.source) update.source = "google_places_linked";
++
++  const hasLocation = existing.location &&
++    Number.isFinite(existing.location.latitude);
++
++  if (!hasLocation) {
++    update.location = {latitude: item.latitude, longitude: item.longitude};
++    filled.push("location");
++  }
++
++  if (!cleanText(existing.contactNumber) && item.contactNumber) {
++    update.contactNumber = item.contactNumber;
++    filled.push("contactNumber");
++  }
++
++  if (!cleanText(existing.address) && item.address) {
++    update.address = item.address;
++    filled.push("address");
++  }
++
++  return {ok: true, message: "", update, filled};
++}
++
++module.exports = {
++  ANGELES_BOUNDS,
++  STATION_TYPES,
++  STATION_ID_PREFIX,
++  STATION_ID_PATTERN,
++  MAX_IMPORT_ITEMS,
++  inBounds,
++  distanceMeters,
++  coverageCircles,
++  buildSearchPlan,
++  mapPlace,
++  cleanText,
++  classifyPlace,
++  normalizeContactNumber,
++  isValidStationContact,
++  contactFromPlace,
++  nameTokens,
++  findExistingMatch,
++  buildCandidates,
++  allocateStationId,
++  validateImportItem,
++  googlePlaceFields,
++  planLinkUpdate,
++};
+diff --git a/lib/models/admin/discovered_station.dart b/lib/models/admin/discovered_station.dart
+new file mode 100644
+index 0000000..91d2f39
+--- /dev/null
++++ b/lib/models/admin/discovered_station.dart
+@@ -0,0 +1,250 @@
++import '/enum/emergency_type.dart';
++
++/// How sure the server is that a discovered place is the existing station.
++enum MatchStrength { exact, strong, possible }
++
++/// How sure the server is about the inferred department.
++enum ClassificationConfidence { high, medium, low }
++
++/// An existing `emergencyServices` document a discovered place probably is.
++class ExistingStationMatch {
++  final String stationId;
++  final String stationName;
++  final MatchStrength strength;
++
++  /// placeId, nameAndLocation, name, nearbySimilarName or nearby.
++  final String matchedBy;
++  final int? distanceMeters;
++
++  const ExistingStationMatch({
++    required this.stationId,
++    required this.stationName,
++    required this.strength,
++    required this.matchedBy,
++    required this.distanceMeters,
++  });
++
++  factory ExistingStationMatch.fromMap(Map<String, dynamic> map) {
++    return ExistingStationMatch(
++      stationId: map['stationId'] as String? ?? '',
++      stationName: map['stationName'] as String? ?? '',
++      strength: MatchStrength.values.firstWhere(
++        (s) => s.name == map['strength'],
++        orElse: () => MatchStrength.possible,
++      ),
++      matchedBy: map['matchedBy'] as String? ?? '',
++      distanceMeters: (map['distanceMeters'] as num?)?.toInt(),
++    );
++  }
++
++  /// A short reason for the review list.
++  String get explanation => switch (matchedBy) {
++        'placeId' => 'Same Google place',
++        'nameAndLocation' => 'Same name${_near()}',
++        'name' => 'Same name',
++        'nearbySimilarName' => 'Similar name${_near()}',
++        _ => 'Station ${distanceMeters ?? 0} m away',
++      };
++
++  String _near() => distanceMeters == null ? '' : ', $distanceMeters m away';
++}
++
++/// One place Google returned, ready for the review dialog.
++class DiscoveredStation {
++  final String placeId;
++  final String name;
++  final String address;
++  final double latitude;
++  final double longitude;
++
++  /// Canonical digits the app stores, or '' when Google had none (or one the
++  /// app would not accept).
++  final String contactNumber;
++
++  /// The number as Google formatted it, for display.
++  final String phoneRaw;
++  final String websiteUri;
++  final String primaryType;
++  final EmergencyType inferredType;
++  final ClassificationConfidence confidence;
++  final String reason;
++
++  /// False for places inside the bounding box whose address does not say
++  /// Angeles (the box also takes in parts of neighbouring towns).
++  final bool addressMentionsAngeles;
++  final ExistingStationMatch? match;
++
++  const DiscoveredStation({
++    required this.placeId,
++    required this.name,
++    required this.address,
++    required this.latitude,
++    required this.longitude,
++    required this.contactNumber,
++    required this.phoneRaw,
++    required this.websiteUri,
++    required this.primaryType,
++    required this.inferredType,
++    required this.confidence,
++    required this.reason,
++    required this.addressMentionsAngeles,
++    required this.match,
++  });
++
++  /// Null when the department is unknown, so one odd record cannot break the
++  /// whole list.
++  static DiscoveredStation? tryFromMap(Map<String, dynamic> map) {
++    final type = tryParseEmergencyType(map['type'] as String?);
++    final lat = (map['latitude'] as num?)?.toDouble();
++    final lng = (map['longitude'] as num?)?.toDouble();
++    final placeId = map['placeId'] as String? ?? '';
++
++    if (type == null || lat == null || lng == null || placeId.isEmpty) {
++      return null;
++    }
++
++    final match = map['match'];
++
++    return DiscoveredStation(
++      placeId: placeId,
++      name: map['name'] as String? ?? '',
++      address: map['address'] as String? ?? '',
++      latitude: lat,
++      longitude: lng,
++      contactNumber: map['contactNumber'] as String? ?? '',
++      phoneRaw: map['phoneRaw'] as String? ?? '',
++      websiteUri: map['websiteUri'] as String? ?? '',
++      primaryType: map['primaryType'] as String? ?? '',
++      inferredType: type,
++      confidence: ClassificationConfidence.values.firstWhere(
++        (c) => c.name == map['confidence'],
++        orElse: () => ClassificationConfidence.low,
++      ),
++      reason: map['reason'] as String? ?? '',
++      addressMentionsAngeles: map['addressMentionsAngeles'] as bool? ?? true,
++      match: match is Map
++          ? ExistingStationMatch.fromMap(Map<String, dynamic>.from(match))
++          : null,
++    );
++  }
++}
++
++class DiscoveryStats {
++  final int requests;
++  final int returned;
++  final int droppedClosed;
++  final int droppedOutsideBounds;
++  final int droppedUnrecognised;
++
++  const DiscoveryStats({
++    this.requests = 0,
++    this.returned = 0,
++    this.droppedClosed = 0,
++    this.droppedOutsideBounds = 0,
++    this.droppedUnrecognised = 0,
++  });
++
++  factory DiscoveryStats.fromMap(Map<String, dynamic> map) {
++    int n(String key) => (map[key] as num?)?.toInt() ?? 0;
++
++    return DiscoveryStats(
++      requests: n('requests'),
++      returned: n('returned'),
++      droppedClosed: n('droppedClosed'),
++      droppedOutsideBounds: n('droppedOutsideBounds'),
++      droppedUnrecognised: n('droppedUnrecognised'),
++    );
++  }
++}
++
++class DiscoveryResult {
++  final List<DiscoveredStation> stations;
++  final DiscoveryStats stats;
++
++  /// Steps that failed while others succeeded (the list may be incomplete).
++  final List<String> warnings;
++
++  const DiscoveryResult({
++    required this.stations,
++    required this.stats,
++    required this.warnings,
++  });
++}
++
++enum ImportAction { create, link }
++
++/// What the Super Admin chose for one discovered place.
++class StationImportItem {
++  final ImportAction action;
++  final DiscoveredStation station;
++
++  /// The department for a new station.
++  final EmergencyType type;
++
++  /// Optional custom Station ID for a new station (blank = auto).
++  final String stationId;
++
++  /// The existing station to attach the Google place to ([ImportAction.link]).
++  final String linkStationId;
++
++  const StationImportItem({
++    required this.action,
++    required this.station,
++    required this.type,
++    this.stationId = '',
++    this.linkStationId = '',
++  });
++
++  Map<String, dynamic> toMap() => {
++        'action': action.name,
++        'placeId': station.placeId,
++        'name': station.name,
++        'address': station.address,
++        'latitude': station.latitude,
++        'longitude': station.longitude,
++        'contactNumber': station.contactNumber,
++        'primaryType': station.primaryType,
++        'websiteUri': station.websiteUri,
++        'type': type.name,
++        'stationId': stationId,
++        'linkStationId': linkStationId,
++      };
++}
++
++enum ImportStatus { created, linked, skipped, failed }
++
++class StationImportOutcome {
++  final String placeId;
++  final ImportStatus status;
++  final String stationId;
++  final String message;
++
++  const StationImportOutcome({
++    required this.placeId,
++    required this.status,
++    required this.stationId,
++    required this.message,
++  });
++
++  factory StationImportOutcome.fromMap(Map<String, dynamic> map) {
++    return StationImportOutcome(
++      placeId: map['placeId'] as String? ?? '',
++      status: ImportStatus.values.firstWhere(
++        (s) => s.name == map['status'],
++        orElse: () => ImportStatus.failed,
++      ),
++      stationId: map['stationId'] as String? ?? '',
++      message: map['message'] as String? ?? '',
++    );
++  }
++}
++
++class StationImportResult {
++  final String batchId;
++  final List<StationImportOutcome> outcomes;
++
++  const StationImportResult({required this.batchId, required this.outcomes});
++
++  int count(ImportStatus status) =>
++      outcomes.where((o) => o.status == status).length;
++}
+diff --git a/lib/models/admin/emergency_service_model.dart b/lib/models/admin/emergency_service_model.dart
+index 0f087f1..92096a0 100644
+--- a/lib/models/admin/emergency_service_model.dart
++++ b/lib/models/admin/emergency_service_model.dart
+@@ -17,6 +17,11 @@ class EmergencyServiceModel {
+   /// Null only for legacy documents saved without a location.
+   final GeoPoint? location;
+ 
++  /// The Google Places ID, set when the station was imported or linked with
++  /// the Discover Stations tool. Read-only here: [toMap] never writes it, so
++  /// saving the edit form cannot erase it.
++  final String? placeId;
++
+   const EmergencyServiceModel({
+     this.id = '',
+     required this.name,
+@@ -25,6 +30,7 @@ class EmergencyServiceModel {
+     required this.contactNumber,
+     required this.isActive,
+     required this.location,
++    this.placeId,
+   });
+ 
+   /// Returns null when `type` is missing or unknown so one bad document
+@@ -47,6 +53,9 @@ class EmergencyServiceModel {
+       contactNumber: (map['contactNumber'] as String?) ?? '',
+       isActive: map['isActive'] as bool? ?? true,
+       location: location is GeoPoint ? location : null,
++      placeId: map['placeId'] is String && (map['placeId'] as String).isNotEmpty
++          ? map['placeId'] as String
++          : null,
+     );
+   }
+ 
+diff --git a/lib/providers/admin/station_discovery_provider.dart b/lib/providers/admin/station_discovery_provider.dart
+new file mode 100644
+index 0000000..08c5ef7
+--- /dev/null
++++ b/lib/providers/admin/station_discovery_provider.dart
+@@ -0,0 +1,18 @@
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '/repositories/admin/functions_station_discovery_repository.dart';
++import '/repositories/admin/station_discovery_repository.dart';
++import '/state/admin/station_discovery_state.dart';
++import '/viewmodels/admin/station_discovery_viewmodel.dart';
++
++final stationDiscoveryRepositoryProvider =
++    Provider<StationDiscoveryRepository>((ref) {
++  return FunctionsStationDiscoveryRepository();
++});
++
++/// One discovery session per open dialog. Disposed on close, so reopening
++/// starts clean and never re-spends API quota by itself.
++final stationDiscoveryProvider = NotifierProvider.autoDispose<
++    StationDiscoveryViewModel, StationDiscoveryState>(
++  StationDiscoveryViewModel.new,
++);
+diff --git a/lib/repositories/admin/functions_station_discovery_repository.dart b/lib/repositories/admin/functions_station_discovery_repository.dart
+new file mode 100644
+index 0000000..b3c746a
+--- /dev/null
++++ b/lib/repositories/admin/functions_station_discovery_repository.dart
+@@ -0,0 +1,85 @@
++import 'package:cloud_functions/cloud_functions.dart';
++
++import '/models/admin/discovered_station.dart';
++import 'station_discovery_repository.dart';
++
++/// Talks to the `discoverEmergencyStations` and `importDiscoveredStations`
++/// callables. The Google API key lives only on the server.
++class FunctionsStationDiscoveryRepository
++    implements StationDiscoveryRepository {
++  final FirebaseFunctions _functions;
++
++  FunctionsStationDiscoveryRepository({FirebaseFunctions? functions})
++      : _functions = functions ?? FirebaseFunctions.instance;
++
++  @override
++  Future<DiscoveryResult> discover() async {
++    final data = await _call(
++      'discoverEmergencyStations',
++      const {},
++      timeout: const Duration(seconds: 120),
++    );
++
++    final stations = (data['candidates'] as List? ?? const [])
++        .whereType<Map>()
++        .map((m) => DiscoveredStation.tryFromMap(Map<String, dynamic>.from(m)))
++        .whereType<DiscoveredStation>()
++        .toList();
++
++    return DiscoveryResult(
++      stations: stations,
++      stats: DiscoveryStats.fromMap(
++        Map<String, dynamic>.from(data['stats'] as Map? ?? const {}),
++      ),
++      warnings: (data['warnings'] as List? ?? const []).cast<String>(),
++    );
++  }
++
++  @override
++  Future<StationImportResult> importStations(
++    List<StationImportItem> items, {
++    required bool isActive,
++  }) async {
++    final data = await _call(
++      'importDiscoveredStations',
++      {
++        'items': [for (final i in items) i.toMap()],
++        'isActive': isActive,
++      },
++      timeout: const Duration(seconds: 60),
++    );
++
++    return StationImportResult(
++      batchId: data['batchId'] as String? ?? '',
++      outcomes: (data['outcomes'] as List? ?? const [])
++          .whereType<Map>()
++          .map((m) =>
++              StationImportOutcome.fromMap(Map<String, dynamic>.from(m)))
++          .toList(),
++    );
++  }
++
++  Future<Map<String, dynamic>> _call(
++    String name,
++    Map<String, dynamic> payload, {
++    required Duration timeout,
++  }) async {
++    try {
++      final result = await _functions
++          .httpsCallable(name, options: HttpsCallableOptions(timeout: timeout))
++          .call(payload);
++
++      return Map<String, dynamic>.from(result.data as Map);
++    } on FirebaseFunctionsException catch (e) {
++      throw StationDiscoveryException(switch (e.code) {
++        'permission-denied' =>
++          'You do not have permission to manage emergency services.',
++        'unauthenticated' => 'Your session expired. Sign in again.',
++        'not-found' =>
++          'The discovery service is not deployed yet. Deploy the Cloud '
++              'Functions first.',
++        _ => e.message ?? 'The request failed. Try again.',
++      });
++    }
++  }
++}
+diff --git a/lib/repositories/admin/station_discovery_repository.dart b/lib/repositories/admin/station_discovery_repository.dart
+new file mode 100644
+index 0000000..85cb32c
+--- /dev/null
++++ b/lib/repositories/admin/station_discovery_repository.dart
+@@ -0,0 +1,24 @@
++import '/models/admin/discovered_station.dart';
++
++/// Thrown with a message that is safe to show the Super Admin.
++class StationDiscoveryException implements Exception {
++  final String message;
++
++  const StationDiscoveryException(this.message);
++
++  @override
++  String toString() => message;
++}
++
++abstract class StationDiscoveryRepository {
++  /// Asks Google Places (through a Cloud Function) for emergency stations in
++  /// Angeles City. Read-only: nothing is saved.
++  Future<DiscoveryResult> discover();
++
++  /// Creates new stations and/or links Google places to existing ones.
++  /// New stations start inactive unless [isActive] is true.
++  Future<StationImportResult> importStations(
++    List<StationImportItem> items, {
++    required bool isActive,
++  });
++}
+diff --git a/lib/state/admin/station_discovery_state.dart b/lib/state/admin/station_discovery_state.dart
+new file mode 100644
+index 0000000..d20d714
+--- /dev/null
++++ b/lib/state/admin/station_discovery_state.dart
+@@ -0,0 +1,156 @@
++import '/enum/emergency_type.dart';
++import '/models/admin/discovered_station.dart';
++
++enum DiscoveryStatusFilter { actionable, existing, all }
++
++/// One line of the review list: the discovered place plus the Super Admin's
++/// choices for it.
++class DiscoveryRow {
++  final DiscoveredStation station;
++  final bool selected;
++  final EmergencyType type;
++  final ImportAction action;
++
++  /// Custom Station ID for a new station (blank = automatic).
++  final String stationId;
++
++  /// Set once the server has processed this row.
++  final StationImportOutcome? outcome;
++
++  const DiscoveryRow({
++    required this.station,
++    required this.selected,
++    required this.type,
++    required this.action,
++    this.stationId = '',
++    this.outcome,
++  });
++
++  /// Exact and strong matches are the same place; only "possible" is a hint.
++  bool get isExisting =>
++      station.match != null && station.match!.strength != MatchStrength.possible;
++
++  bool get isPossibleDuplicate =>
++      station.match?.strength == MatchStrength.possible;
++
++  bool get isDone =>
++      outcome != null &&
++      (outcome!.status == ImportStatus.created ||
++          outcome!.status == ImportStatus.linked ||
++          outcome!.status == ImportStatus.skipped);
++
++  DiscoveryRow copyWith({
++    bool? selected,
++    EmergencyType? type,
++    ImportAction? action,
++    String? stationId,
++    StationImportOutcome? outcome,
++  }) {
++    return DiscoveryRow(
++      station: station,
++      selected: selected ?? this.selected,
++      type: type ?? this.type,
++      action: action ?? this.action,
++      stationId: stationId ?? this.stationId,
++      outcome: outcome ?? this.outcome,
++    );
++  }
++}
++
++class StationDiscoveryState {
++  final bool isDiscovering;
++  final bool isImporting;
++  final bool hasDiscovered;
++  final String? errorMessage;
++  final DiscoveryStats stats;
++  final List<String> warnings;
++  final List<DiscoveryRow> rows;
++  final String query;
++  final EmergencyType? typeFilter;
++  final DiscoveryStatusFilter statusFilter;
++  final bool importAsActive;
++  final StationImportResult? lastImport;
++
++  const StationDiscoveryState({
++    this.isDiscovering = false,
++    this.isImporting = false,
++    this.hasDiscovered = false,
++    this.errorMessage,
++    this.stats = const DiscoveryStats(),
++    this.warnings = const [],
++    this.rows = const [],
++    this.query = '',
++    this.typeFilter,
++    this.statusFilter = DiscoveryStatusFilter.actionable,
++    this.importAsActive = false,
++    this.lastImport,
++  });
++
++  bool get isBusy => isDiscovering || isImporting;
++
++  /// Rows that pass the search box and the filters.
++  List<DiscoveryRow> get visibleRows {
++    final q = query.trim().toLowerCase();
++
++    return rows.where((r) {
++      if (typeFilter != null && r.type != typeFilter) return false;
++
++      switch (statusFilter) {
++        case DiscoveryStatusFilter.actionable:
++          if (r.isExisting && !r.isDone) return false;
++        case DiscoveryStatusFilter.existing:
++          if (!r.isExisting && !r.isDone) return false;
++        case DiscoveryStatusFilter.all:
++          break;
++      }
++
++      if (q.isEmpty) return true;
++
++      return r.station.name.toLowerCase().contains(q) ||
++          r.station.address.toLowerCase().contains(q);
++    }).toList();
++  }
++
++  /// Rows that would be sent on import.
++  List<DiscoveryRow> get selectedRows =>
++      rows.where((r) => r.selected && !r.isDone).toList();
++
++  int get newCount => rows.where((r) => !r.isExisting).length;
++  int get existingCount => rows.where((r) => r.isExisting).length;
++
++  StationDiscoveryState copyWith({
++    bool? isDiscovering,
++    bool? isImporting,
++    bool? hasDiscovered,
++    Object? errorMessage = _noChange,
++    DiscoveryStats? stats,
++    List<String>? warnings,
++    List<DiscoveryRow>? rows,
++    String? query,
++    Object? typeFilter = _noChange,
++    DiscoveryStatusFilter? statusFilter,
++    bool? importAsActive,
++    StationImportResult? lastImport,
++  }) {
++    return StationDiscoveryState(
++      isDiscovering: isDiscovering ?? this.isDiscovering,
++      isImporting: isImporting ?? this.isImporting,
++      hasDiscovered: hasDiscovered ?? this.hasDiscovered,
++      errorMessage: identical(errorMessage, _noChange)
++          ? this.errorMessage
++          : errorMessage as String?,
++      stats: stats ?? this.stats,
++      warnings: warnings ?? this.warnings,
++      rows: rows ?? this.rows,
++      query: query ?? this.query,
++      typeFilter: identical(typeFilter, _noChange)
++          ? this.typeFilter
++          : typeFilter as EmergencyType?,
++      statusFilter: statusFilter ?? this.statusFilter,
++      importAsActive: importAsActive ?? this.importAsActive,
++      lastImport: lastImport ?? this.lastImport,
++    );
++  }
++}
++
++const _noChange = Object();
+diff --git a/lib/viewmodels/admin/station_discovery_viewmodel.dart b/lib/viewmodels/admin/station_discovery_viewmodel.dart
+new file mode 100644
+index 0000000..df76516
+--- /dev/null
++++ b/lib/viewmodels/admin/station_discovery_viewmodel.dart
+@@ -0,0 +1,161 @@
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '/enum/emergency_type.dart';
++import '/models/admin/discovered_station.dart';
++import '/providers/admin/station_discovery_provider.dart';
++import '/repositories/admin/station_discovery_repository.dart';
++import '/state/admin/station_discovery_state.dart';
++
++class StationDiscoveryViewModel extends Notifier<StationDiscoveryState> {
++  @override
++  StationDiscoveryState build() => const StationDiscoveryState();
++
++  /// Calls Google (through the Cloud Function). Costs API usage, so it only
++  /// runs when the Super Admin presses the button.
++  Future<void> discover() async {
++    if (state.isBusy) return;
++
++    state = state.copyWith(isDiscovering: true, errorMessage: null);
++
++    try {
++      final result = await ref.read(stationDiscoveryRepositoryProvider).discover();
++
++      state = state.copyWith(
++        isDiscovering: false,
++        hasDiscovered: true,
++        stats: result.stats,
++        warnings: result.warnings,
++        rows: result.stations.map(_initialRow).toList(),
++      );
++    } on StationDiscoveryException catch (e) {
++      state = state.copyWith(isDiscovering: false, errorMessage: e.message);
++    } catch (_) {
++      state = state.copyWith(
++        isDiscovering: false,
++        errorMessage: 'Could not search Google Places. Try again.',
++      );
++    }
++  }
++
++  /// What a row starts as. Already-known stations default to "link"; new
++  /// ones are pre-selected only when the department is reasonably certain
++  /// and the address says Angeles, so a bulk import does not pull in
++  /// guesses.
++  DiscoveryRow _initialRow(DiscoveredStation s) {
++    final existing = s.match != null && s.match!.strength != MatchStrength.possible;
++
++    return DiscoveryRow(
++      station: s,
++      type: s.inferredType,
++      action: existing ? ImportAction.link : ImportAction.create,
++      selected: s.match == null &&
++          s.confidence != ClassificationConfidence.low &&
++          s.addressMentionsAngeles,
++    );
++  }
++
++  void _updateRow(String placeId, DiscoveryRow Function(DiscoveryRow) change) {
++    state = state.copyWith(
++      rows: [
++        for (final r in state.rows)
++          if (r.station.placeId == placeId && !r.isDone) change(r) else r,
++      ],
++    );
++  }
++
++  void toggle(String placeId, bool selected) =>
++      _updateRow(placeId, (r) => r.copyWith(selected: selected));
++
++  void setType(String placeId, EmergencyType type) =>
++      _updateRow(placeId, (r) => r.copyWith(type: type));
++
++  void setAction(String placeId, ImportAction action) =>
++      _updateRow(placeId, (r) => r.copyWith(action: action));
++
++  /// Selects or clears every row that is currently visible and still open.
++  void setAllVisible(bool selected) {
++    final ids = {for (final r in state.visibleRows) r.station.placeId};
++
++    state = state.copyWith(
++      rows: [
++        for (final r in state.rows)
++          if (ids.contains(r.station.placeId) && !r.isDone)
++            r.copyWith(selected: selected)
++          else
++            r,
++      ],
++    );
++  }
++
++  void setQuery(String query) => state = state.copyWith(query: query);
++
++  void setTypeFilter(EmergencyType? type) =>
++      state = state.copyWith(typeFilter: type);
++
++  void setStatusFilter(DiscoveryStatusFilter filter) =>
++      state = state.copyWith(statusFilter: filter);
++
++  void setImportAsActive(bool value) =>
++      state = state.copyWith(importAsActive: value);
++
++  /// Sends the selected rows. The server re-checks for duplicates, so a
++  /// stale preview cannot create one.
++  Future<StationImportResult?> importSelected() async {
++    if (state.isBusy) return null;
++
++    final selected = state.selectedRows;
++
++    if (selected.isEmpty) return null;
++
++    state = state.copyWith(isImporting: true, errorMessage: null);
++
++    final items = [
++      for (final r in selected)
++        StationImportItem(
++          action: r.action,
++          station: r.station,
++          type: r.type,
++          stationId: r.stationId,
++          linkStationId: r.action == ImportAction.link
++              ? (r.station.match?.stationId ?? '')
++              : '',
++        ),
++    ];
++
++    try {
++      final result = await ref
++          .read(stationDiscoveryRepositoryProvider)
++          .importStations(items, isActive: state.importAsActive);
++      final byPlace = {for (final o in result.outcomes) o.placeId: o};
++
++      state = state.copyWith(
++        isImporting: false,
++        lastImport: result,
++        rows: [
++          for (final r in state.rows)
++            if (byPlace.containsKey(r.station.placeId))
++              r.copyWith(
++                outcome: byPlace[r.station.placeId],
++                selected: byPlace[r.station.placeId]!.status ==
++                        ImportStatus.failed
++                    ? r.selected
++                    : false,
++              )
++            else
++              r,
++        ],
++      );
++
++      return result;
++    } on StationDiscoveryException catch (e) {
++      state = state.copyWith(isImporting: false, errorMessage: e.message);
++    } catch (_) {
++      state = state.copyWith(
++        isImporting: false,
++        errorMessage: 'Could not import the stations. Try again.',
++      );
++    }
++
++    return null;
++  }
++}
+diff --git a/lib/views/admin/emergency_services_view.dart b/lib/views/admin/emergency_services_view.dart
+index eeea210..172f31e 100644
+--- a/lib/views/admin/emergency_services_view.dart
++++ b/lib/views/admin/emergency_services_view.dart
+@@ -9,6 +9,7 @@ import '/utils/admin/department_style.dart';
+ import '/utils/snackbar_helper.dart';
+ import '/widgets/admin/department_chip.dart';
+ import '/widgets/admin/emergency_service_dialog.dart';
++import '/widgets/admin/station_discovery_dialog.dart';
+ import '/widgets/common/styled_data_table.dart';
+ import '/widgets/common/table_pagination.dart';
+ import '/widgets/common/dashboard_stat_card.dart';
+@@ -37,6 +38,8 @@ class _EmergencyServicesViewState extends ConsumerState<EmergencyServicesView> {
+     );
+   }
+ 
++  Future<void> _openDiscovery() => showStationDiscoveryDialog(context);
++
+   Future<void> _toggle(EmergencyServiceModel s, bool value) async {
+     final error =
+         await ref.read(emergencyServiceProvider.notifier).setActive(s.id, value);
+@@ -177,15 +180,29 @@ class _EmergencyServicesViewState extends ConsumerState<EmergencyServicesView> {
+               ),
+                 ],
+               ),
+-              ElevatedButton.icon(
+-                onPressed: () => _openDialog(),
+-                icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+-                label: const Text('Add Service'),
+-                style: ElevatedButton.styleFrom(
+-                  backgroundColor: AppColors.brand,
+-                  foregroundColor: Colors.white,
+-                  minimumSize: const Size(0, 44),
+-                ),
++              Wrap(
++                spacing: 12,
++                runSpacing: 12,
++                children: [
++                  OutlinedButton.icon(
++                    onPressed: _openDiscovery,
++                    icon: const Icon(Icons.travel_explore_outlined, size: 18),
++                    label: const Text('Discover Stations'),
++                    style: OutlinedButton.styleFrom(
++                      minimumSize: const Size(0, 44),
++                    ),
++                  ),
++                  ElevatedButton.icon(
++                    onPressed: () => _openDialog(),
++                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
++                    label: const Text('Add Service'),
++                    style: ElevatedButton.styleFrom(
++                      backgroundColor: AppColors.brand,
++                      foregroundColor: Colors.white,
++                      minimumSize: const Size(0, 44),
++                    ),
++                  ),
++                ],
+               ),
+             ],
+           ),
+@@ -241,7 +258,23 @@ class _EmergencyServicesViewState extends ConsumerState<EmergencyServicesView> {
+                                     _openDialog(existing: s),
+                                 cells: [
+                                   DataCell(Text(s.id)),
+-                                  DataCell(Text(s.name)),
++                                  DataCell(
++                                    Row(
++                                      mainAxisSize: MainAxisSize.min,
++                                      children: [
++                                        Text(s.name),
++                                        if (s.placeId != null) ...[
++                                          const SizedBox(width: 6),
++                                          const Tooltip(
++                                            message: 'Linked to a Google place',
++                                            child: Icon(Icons.link,
++                                                size: 14,
++                                                color: AppColors.slateMuted),
++                                          ),
++                                        ],
++                                      ],
++                                    ),
++                                  ),
+                                   DataCell(DepartmentChip(type: s.type)),
+                                   DataCell(
+                                     ConstrainedBox(
+diff --git a/lib/widgets/admin/station_discovery_dialog.dart b/lib/widgets/admin/station_discovery_dialog.dart
+new file mode 100644
+index 0000000..0a21ad1
+--- /dev/null
++++ b/lib/widgets/admin/station_discovery_dialog.dart
+@@ -0,0 +1,661 @@
++import 'package:flutter/material.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '/enum/emergency_type.dart';
++import '/models/admin/discovered_station.dart';
++import '/providers/admin/station_discovery_provider.dart';
++import '/state/admin/station_discovery_state.dart';
++import '/utils/admin/department_style.dart';
++import '/utils/app_colors.dart';
++import '/widgets/admin/department_chip.dart';
++import '/widgets/common/app_dialog.dart';
++import '/viewmodels/admin/station_discovery_viewmodel.dart';
++import '/widgets/common/dialog_kit.dart';
++
++/// Search Google Places for Angeles City emergency stations, review them,
++/// and import the ones the Super Admin picks. Nothing is saved until the
++/// Import button is pressed.
++Future<void> showStationDiscoveryDialog(BuildContext context) {
++  return showAppDialog<void>(
++    context: context,
++    barrierDismissible: false,
++    builder: (_) => const StationDiscoveryDialog(),
++  );
++}
++
++class StationDiscoveryDialog extends ConsumerWidget {
++  const StationDiscoveryDialog({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final state = ref.watch(stationDiscoveryProvider);
++    final vm = ref.read(stationDiscoveryProvider.notifier);
++    final selected = state.selectedRows.length;
++    final bodyHeight =
++        (MediaQuery.sizeOf(context).height * 0.9 - 220).clamp(360.0, 640.0);
++
++    return AppDialogShell(
++      title: 'Discover Emergency Stations',
++      subtitle: 'Finds fire, police and medical facilities in Angeles City '
++          'through Google Places. Review them, then import the ones you want.',
++      icon: Icons.travel_explore_outlined,
++      iconColor: AppColors.active,
++      size: AppDialogSize.extraWide,
++      scrollBody: false,
++      closeEnabled: !state.isBusy,
++      actions: [
++        DialogButton.quiet(
++          label: state.lastImport == null ? 'Cancel' : 'Close',
++          onPressed: state.isBusy ? null : () => Navigator.of(context).pop(),
++        ),
++        if (state.hasDiscovered)
++          DialogButton(
++            label: selected == 0 ? 'Import' : 'Import $selected selected',
++            busyLabel: 'Importing…',
++            busy: state.isImporting,
++            onPressed: () {
++              if (selected == 0 || state.isBusy) return;
++              vm.importSelected();
++            },
++          ),
++      ],
++      child: SizedBox(
++        height: bodyHeight,
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            if (state.errorMessage != null) ...[
++              DialogCallout(
++                tone: DialogTone.danger,
++                title: 'Something went wrong',
++                message: state.errorMessage!,
++              ),
++              const SizedBox(height: 12),
++            ],
++            Expanded(child: _body(context, ref, state)),
++          ],
++        ),
++      ),
++    );
++  }
++
++  Widget _body(BuildContext context, WidgetRef ref, StationDiscoveryState s) {
++    if (s.isDiscovering) return const _Searching();
++
++    if (!s.hasDiscovered) return const _Intro();
++
++    return _Review(state: s);
++  }
++}
++
++// ─── Before / during the search ─────────────────────────────────────────────
++
++class _Intro extends ConsumerWidget {
++  const _Intro();
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    return Center(
++      child: ConstrainedBox(
++        constraints: const BoxConstraints(maxWidth: 520),
++        child: Column(
++          mainAxisSize: MainAxisSize.min,
++          children: [
++            const Icon(Icons.travel_explore_outlined,
++                size: 48, color: AppColors.slateMuted),
++            const SizedBox(height: 16),
++            const Text(
++              'Search Google for stations in Angeles City',
++              textAlign: TextAlign.center,
++              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
++            ),
++            const SizedBox(height: 8),
++            const Text(
++              'This looks for fire stations, police stations and hospitals '
++              'inside the Angeles City boundary and marks the ones already in '
++              'your list. Nothing is saved until you choose stations and '
++              'press Import. Each search uses Google Places API quota, so '
++              'run it when you need it.',
++              textAlign: TextAlign.center,
++              style: TextStyle(color: AppColors.text2, height: 1.4),
++            ),
++            const SizedBox(height: 20),
++            ElevatedButton.icon(
++              onPressed: ref.read(stationDiscoveryProvider.notifier).discover,
++              icon: const Icon(Icons.search, size: 18),
++              label: const Text('Search Google Places'),
++              style: ElevatedButton.styleFrom(
++                backgroundColor: AppColors.brand,
++                foregroundColor: Colors.white,
++                minimumSize: const Size(0, 44),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
++
++class _Searching extends StatelessWidget {
++  const _Searching();
++
++  @override
++  Widget build(BuildContext context) {
++    return const Center(
++      child: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          CircularProgressIndicator(),
++          SizedBox(height: 16),
++          Text('Searching Google Places…',
++              style: TextStyle(fontWeight: FontWeight.w600)),
++          SizedBox(height: 4),
++          Text('This can take up to a minute.',
++              style: TextStyle(color: AppColors.text2)),
++        ],
++      ),
++    );
++  }
++}
++
++// ─── Review ────────────────────────────────────────────────────────────────
++
++class _Review extends ConsumerWidget {
++  final StationDiscoveryState state;
++
++  const _Review({required this.state});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final vm = ref.read(stationDiscoveryProvider.notifier);
++    final visible = state.visibleRows;
++    final open = visible.where((r) => !r.isDone).toList();
++    final allSelected = open.isNotEmpty && open.every((r) => r.selected);
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: [
++        _Summary(state: state),
++        const SizedBox(height: 12),
++        if (state.lastImport != null) ...[
++          _ImportSummary(result: state.lastImport!),
++          const SizedBox(height: 12),
++        ],
++        Wrap(
++          spacing: 12,
++          runSpacing: 10,
++          crossAxisAlignment: WrapCrossAlignment.center,
++          children: [
++            SizedBox(
++              width: 260,
++              child: TextField(
++                onChanged: vm.setQuery,
++                decoration: const InputDecoration(
++                  hintText: 'Search name or address',
++                  prefixIcon: Icon(Icons.search),
++                  isDense: true,
++                  filled: true,
++                  fillColor: Colors.white,
++                  border: OutlineInputBorder(),
++                ),
++              ),
++            ),
++            SizedBox(
++              width: 150,
++              child: DropdownButtonFormField<EmergencyType?>(
++                initialValue: state.typeFilter,
++                isDense: true,
++                decoration: const InputDecoration(
++                  filled: true,
++                  fillColor: Colors.white,
++                  border: OutlineInputBorder(),
++                ),
++                items: [
++                  const DropdownMenuItem(value: null, child: Text('All types')),
++                  for (final t in EmergencyType.values)
++                    DropdownMenuItem(value: t, child: Text(t.label)),
++                ],
++                onChanged: vm.setTypeFilter,
++              ),
++            ),
++            SegmentedButton<DiscoveryStatusFilter>(
++              showSelectedIcon: false,
++              segments: [
++                ButtonSegment(
++                  value: DiscoveryStatusFilter.actionable,
++                  label: Text('New (${state.newCount})'),
++                ),
++                ButtonSegment(
++                  value: DiscoveryStatusFilter.existing,
++                  label: Text('Already added (${state.existingCount})'),
++                ),
++                ButtonSegment(
++                  value: DiscoveryStatusFilter.all,
++                  label: Text('All (${state.rows.length})'),
++                ),
++              ],
++              selected: {state.statusFilter},
++              onSelectionChanged: (v) => vm.setStatusFilter(v.first),
++            ),
++            Row(
++              mainAxisSize: MainAxisSize.min,
++              children: [
++                Switch(
++                  value: state.importAsActive,
++                  onChanged: state.isBusy ? null : vm.setImportAsActive,
++                ),
++                const SizedBox(width: 6),
++                const Tooltip(
++                  message: 'Off (recommended): new stations stay inactive '
++                      'until you add a contact number and a dispatcher, so '
++                      'no report is sent to a station nobody monitors.',
++                  child: Text('Import new stations as active'),
++                ),
++              ],
++            ),
++          ],
++        ),
++        const SizedBox(height: 10),
++        Row(
++          children: [
++            Checkbox(
++              value: allSelected,
++              onChanged: open.isEmpty || state.isBusy
++                  ? null
++                  : (v) => vm.setAllVisible(v ?? false),
++            ),
++            Text(
++              open.isEmpty
++                  ? 'Nothing to select'
++                  : 'Select all shown (${open.length})',
++              style: const TextStyle(color: AppColors.text2),
++            ),
++          ],
++        ),
++        const Divider(height: 1),
++        Expanded(
++          child: visible.isEmpty
++              ? const Center(
++                  child: Text('No stations match these filters.',
++                      style: TextStyle(color: AppColors.text2)),
++                )
++              : ListView.separated(
++                  itemCount: visible.length,
++                  separatorBuilder: (_, __) => const Divider(height: 1),
++                  itemBuilder: (_, i) => _StationRow(
++                    key: ValueKey(visible[i].station.placeId),
++                    row: visible[i],
++                    disabled: state.isBusy,
++                  ),
++                ),
++        ),
++      ],
++    );
++  }
++}
++
++class _Summary extends StatelessWidget {
++  final StationDiscoveryState state;
++
++  const _Summary({required this.state});
++
++  @override
++  Widget build(BuildContext context) {
++    final s = state.stats;
++    final skipped =
++        s.droppedClosed + s.droppedOutsideBounds + s.droppedUnrecognised;
++    final detail = skipped == 0
++        ? ''
++        : ' · $skipped results left out (outside Angeles City: '
++            '${s.droppedOutsideBounds}, not an emergency service: '
++            '${s.droppedUnrecognised}, permanently closed: '
++            '${s.droppedClosed})';
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: [
++        Text(
++          '${state.rows.length} stations found · ${state.newCount} new · '
++          '${state.existingCount} already in your list',
++          style: const TextStyle(fontWeight: FontWeight.w700),
++        ),
++        const SizedBox(height: 2),
++        Text(
++          '${s.requests} Google requests$detail',
++          style: const TextStyle(fontSize: 12, color: AppColors.text2),
++        ),
++        if (state.warnings.isNotEmpty) ...[
++          const SizedBox(height: 8),
++          DialogCallout(
++            tone: DialogTone.warning,
++            title: 'The list may be incomplete',
++            message: '${state.warnings.length} search step(s) failed. '
++                'You can still import what was found, or run the search '
++                'again later.',
++          ),
++        ],
++      ],
++    );
++  }
++}
++
++class _ImportSummary extends StatelessWidget {
++  final StationImportResult result;
++
++  const _ImportSummary({required this.result});
++
++  @override
++  Widget build(BuildContext context) {
++    final failed = result.count(ImportStatus.failed);
++    final notes = <String>[];
++
++    for (final o in result.outcomes) {
++      if (o.message.isEmpty) continue;
++
++      notes.add(o.stationId.isEmpty ? o.message : '${o.stationId}: ${o.message}');
++    }
++
++    final shown = notes.take(4).join('\n');
++    final extra = notes.isEmpty ? '' : '\n$shown';
++
++    return DialogCallout(
++      tone: failed > 0 ? DialogTone.warning : DialogTone.success,
++      title: 'Import finished',
++      message: '${result.count(ImportStatus.created)} created · '
++          '${result.count(ImportStatus.linked)} linked · '
++          '${result.count(ImportStatus.skipped)} skipped · '
++          '$failed failed$extra',
++    );
++  }
++}
++
++// ─── One row ───────────────────────────────────────────────────────────────
++
++class _StationRow extends ConsumerWidget {
++  final DiscoveryRow row;
++  final bool disabled;
++
++  const _StationRow({super.key, required this.row, required this.disabled});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final vm = ref.read(stationDiscoveryProvider.notifier);
++    final s = row.station;
++    final match = s.match;
++    final locked = disabled || row.isDone;
++
++    return Opacity(
++      opacity: row.isDone ? 0.6 : 1,
++      child: Padding(
++        padding: const EdgeInsets.symmetric(vertical: 10),
++        child: Row(
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            Checkbox(
++              value: row.selected,
++              onChanged: locked ? null : (v) => vm.toggle(s.placeId, v ?? false),
++            ),
++            Expanded(
++              flex: 5,
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  Text(s.name,
++                      style: const TextStyle(fontWeight: FontWeight.w700)),
++                  const SizedBox(height: 2),
++                  Text(
++                    s.address.isEmpty ? 'No address' : s.address,
++                    maxLines: 2,
++                    overflow: TextOverflow.ellipsis,
++                    style: const TextStyle(
++                        fontSize: 12.5, color: AppColors.text2),
++                  ),
++                  const SizedBox(height: 4),
++                  Wrap(
++                    spacing: 12,
++                    runSpacing: 2,
++                    children: [
++                      _Meta(
++                        icon: Icons.phone_outlined,
++                        text: s.contactNumber.isNotEmpty
++                            ? s.contactNumber
++                            : (s.phoneRaw.isNotEmpty
++                                ? '${s.phoneRaw} (unusable)'
++                                : 'No phone'),
++                        warn: s.contactNumber.isEmpty,
++                      ),
++                      _Meta(
++                        icon: Icons.place_outlined,
++                        text: '${s.latitude.toStringAsFixed(5)}, '
++                            '${s.longitude.toStringAsFixed(5)}',
++                      ),
++                    ],
++                  ),
++                ],
++              ),
++            ),
++            const SizedBox(width: 12),
++            SizedBox(width: 150, child: _typeCell(vm, locked)),
++            const SizedBox(width: 12),
++            SizedBox(
++              width: 250,
++              child: Column(
++                crossAxisAlignment: CrossAxisAlignment.start,
++                children: [
++                  _statusPill(),
++                  if (match != null && !row.isDone) ...[
++                    const SizedBox(height: 6),
++                    Text(
++                      '${match.stationId} · ${match.stationName}\n'
++                      '${match.explanation}',
++                      style: const TextStyle(
++                          fontSize: 12, color: AppColors.text2, height: 1.3),
++                    ),
++                    const SizedBox(height: 6),
++                    _actionPicker(vm, locked),
++                  ],
++                  if (row.isDone && row.outcome!.message.isNotEmpty) ...[
++                    const SizedBox(height: 4),
++                    Text(row.outcome!.message,
++                        style: const TextStyle(
++                            fontSize: 12, color: AppColors.text2)),
++                  ],
++                ],
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++
++  /// The department. Editable for a new station; fixed when linking to an
++  /// existing one (its type never changes).
++  Widget _typeCell(StationDiscoveryViewModel vm, bool locked) {
++    final linking = row.action == ImportAction.link;
++
++    if (linking || row.isDone) {
++      return Align(
++        alignment: Alignment.centerLeft,
++        child: DepartmentChip(
++          type: linking ? row.station.inferredType : row.type,
++        ),
++      );
++    }
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.start,
++      children: [
++        DropdownButton<EmergencyType>(
++          value: row.type,
++          isDense: true,
++          isExpanded: true,
++          onChanged: locked
++              ? null
++              : (t) {
++                  if (t != null) vm.setType(row.station.placeId, t);
++                },
++          items: [
++            for (final t in EmergencyType.values)
++              DropdownMenuItem(
++                value: t,
++                child: Row(
++                  children: [
++                    Icon(t.icon, size: 16, color: t.color),
++                    const SizedBox(width: 6),
++                    Text(t.label),
++                  ],
++                ),
++              ),
++          ],
++        ),
++        if (row.station.confidence != ClassificationConfidence.high)
++          Tooltip(
++            message: row.station.reason,
++            child: Text(
++              row.station.confidence == ClassificationConfidence.low
++                  ? 'Check department'
++                  : 'From Google category',
++              style: TextStyle(
++                fontSize: 11.5,
++                color: row.station.confidence == ClassificationConfidence.low
++                    ? AppColors.warning
++                    : AppColors.text2,
++              ),
++            ),
++          ),
++      ],
++    );
++  }
++
++  Widget _statusPill() {
++    if (row.isDone) {
++      final o = row.outcome!;
++
++      return switch (o.status) {
++        ImportStatus.created =>
++          _Pill('Created as ${o.stationId}', AppColors.success, AppColors.successBg,
++              Icons.check_circle_outline),
++        ImportStatus.linked =>
++          _Pill('Linked to ${o.stationId}', AppColors.success, AppColors.successBg,
++              Icons.link),
++        _ => _Pill('Skipped', AppColors.text2, AppColors.rowHover,
++            Icons.remove_circle_outline),
++      };
++    }
++
++    final outcome = row.outcome;
++
++    if (outcome != null && outcome.status == ImportStatus.failed) {
++      return _Pill(outcome.message, AppColors.error, AppColors.urgentBg,
++          Icons.error_outline);
++    }
++
++    final match = row.station.match;
++
++    if (match == null) {
++      return Wrap(spacing: 6, runSpacing: 4, children: [
++        const _Pill('New', AppColors.active, AppColors.activeBg,
++            Icons.add_circle_outline),
++        if (!row.station.addressMentionsAngeles)
++          const Tooltip(
++            message: 'The address does not mention Angeles. It may belong to '
++                'a neighbouring town. Check the address before importing.',
++            child: _Pill('Verify address', AppColors.warning,
++                AppColors.warningBg, Icons.warning_amber_rounded),
++          ),
++      ]);
++    }
++
++    return match.strength == MatchStrength.possible
++        ? const _Pill('Possible duplicate', AppColors.warning,
++            AppColors.warningBg, Icons.warning_amber_rounded)
++        : const _Pill('Already added', AppColors.success, AppColors.successBg,
++            Icons.check_circle_outline);
++  }
++
++  Widget _actionPicker(StationDiscoveryViewModel vm, bool locked) {
++    final match = row.station.match!;
++    final id = match.stationId;
++
++    return DropdownButton<ImportAction>(
++      value: row.action,
++      isDense: true,
++      isExpanded: true,
++      onChanged: locked
++          ? null
++          : (a) {
++              if (a != null) vm.setAction(row.station.placeId, a);
++            },
++      items: [
++        DropdownMenuItem(
++          value: ImportAction.link,
++          child: Text('Link Google data to $id',
++              overflow: TextOverflow.ellipsis),
++        ),
++        const DropdownMenuItem(
++          value: ImportAction.create,
++          child: Text('Import as a new station',
++              overflow: TextOverflow.ellipsis),
++        ),
++      ],
++    );
++  }
++}
++
++class _Meta extends StatelessWidget {
++  final IconData icon;
++  final String text;
++  final bool warn;
++
++  const _Meta({required this.icon, required this.text, this.warn = false});
++
++  @override
++  Widget build(BuildContext context) {
++    final color = warn ? AppColors.warning : AppColors.text2;
++
++    return Row(
++      mainAxisSize: MainAxisSize.min,
++      children: [
++        Icon(icon, size: 14, color: color),
++        const SizedBox(width: 4),
++        Text(text, style: TextStyle(fontSize: 12, color: color)),
++      ],
++    );
++  }
++}
++
++class _Pill extends StatelessWidget {
++  final String label;
++  final Color color;
++  final Color background;
++  final IconData icon;
++
++  const _Pill(this.label, this.color, this.background, this.icon);
++
++  @override
++  Widget build(BuildContext context) {
++    return Container(
++      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
++      decoration: BoxDecoration(
++        color: background,
++        borderRadius: BorderRadius.circular(999),
++      ),
++      child: Row(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          Icon(icon, size: 14, color: color),
++          const SizedBox(width: 5),
++          Flexible(
++            child: Text(
++              label,
++              style: TextStyle(
++                  fontSize: 12, fontWeight: FontWeight.w600, color: color),
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++}

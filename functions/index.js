@@ -189,6 +189,14 @@ exports.syncServiceStatuses =
 // incident (see forward_report.js).
 exports.forwardReport = require("./forward_report").forwardReport;
 
+// Super Admin: discover Angeles City stations through Google Places API (New)
+// and import them into emergencyServices (see places_discovery.js). Needs the
+// GOOGLE_PLACES_API_KEY secret.
+const placesDiscovery = require("./places_discovery");
+
+exports.discoverEmergencyStations = placesDiscovery.discoverEmergencyStations;
+exports.importDiscoveredStations = placesDiscovery.importDiscoveredStations;
+
 exports.createResponder = onCall(
     {secrets: [SMTP_USER, SMTP_PASS]},
     async (request) => {

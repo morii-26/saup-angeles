@@ -9,6 +9,7 @@ import '/utils/admin/department_style.dart';
 import '/utils/snackbar_helper.dart';
 import '/widgets/admin/department_chip.dart';
 import '/widgets/admin/emergency_service_dialog.dart';
+import '/widgets/admin/station_discovery_dialog.dart';
 import '/widgets/common/styled_data_table.dart';
 import '/widgets/common/table_pagination.dart';
 import '/widgets/common/dashboard_stat_card.dart';
@@ -36,6 +37,8 @@ class _EmergencyServicesViewState extends ConsumerState<EmergencyServicesView> {
       existing == null ? 'Service $id created.' : '$id updated.',
     );
   }
+
+  Future<void> _openDiscovery() => showStationDiscoveryDialog(context);
 
   Future<void> _toggle(EmergencyServiceModel s, bool value) async {
     final error =
@@ -177,15 +180,29 @@ class _EmergencyServicesViewState extends ConsumerState<EmergencyServicesView> {
               ),
                 ],
               ),
-              ElevatedButton.icon(
-                onPressed: () => _openDialog(),
-                icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                label: const Text('Add Service'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.brand,
-                  foregroundColor: Colors.white,
-                  minimumSize: const Size(0, 44),
-                ),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _openDiscovery,
+                    icon: const Icon(Icons.travel_explore_outlined, size: 18),
+                    label: const Text('Discover Stations'),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                    ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () => _openDialog(),
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                    label: const Text('Add Service'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.brand,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 44),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -241,7 +258,23 @@ class _EmergencyServicesViewState extends ConsumerState<EmergencyServicesView> {
                                     _openDialog(existing: s),
                                 cells: [
                                   DataCell(Text(s.id)),
-                                  DataCell(Text(s.name)),
+                                  DataCell(
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(s.name),
+                                        if (s.placeId != null) ...[
+                                          const SizedBox(width: 6),
+                                          const Tooltip(
+                                            message: 'Linked to a Google place',
+                                            child: Icon(Icons.link,
+                                                size: 14,
+                                                color: AppColors.slateMuted),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
                                   DataCell(DepartmentChip(type: s.type)),
                                   DataCell(
                                     ConstrainedBox(
