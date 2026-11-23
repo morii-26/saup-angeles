@@ -37,14 +37,17 @@ class ResponseDelta {
 
   bool get statusChanged => previousStatus != null && previousStatus != status;
 
-  /// The response is still being worked after this snapshot.
-  bool get isActive => status != ReportStatus.resolved;
+  /// The response is still being worked after this snapshot: neither
+  /// resolved nor cancelled (see [ReportStatusX.isClosed]).
+  bool get isActive => !status.isClosed;
 
   bool get hasNewNotes => newNotes.isNotEmpty;
   bool get hasNewAttachments => newAttachments.isNotEmpty;
 
-  /// A genuine change on a response that is not resolved, made by somebody
-  /// else: the only case where the report-update chime may ring.
+  /// A genuine change on a response that is not closed, made by somebody
+  /// else: the only case where the report-update chime may ring. Moving INTO
+  /// `cancelled` is deliberately not one: it is announced by its own
+  /// notification (which plays the same chime once), so it must not ring twice.
   bool get shouldChime => materialChange && isActive && !fromLocalWrite;
 }
 
@@ -90,13 +93,13 @@ class ResponseChangeTracker {
 
     if (previous == null) return ResponseDelta.none;
 
-    final active = response.status != ReportStatus.resolved;
+    final active = !response.status.isClosed;
 
     return ResponseDelta(
       previousStatus: previous.status,
       status: response.status,
       // Notes and files only count while the incident is active: once it is
-      // resolved nobody is being alerted about it any more.
+      // resolved or cancelled nobody is being alerted about it any more.
       newNotes: !active || fromLocalWrite
           ? const []
           : [

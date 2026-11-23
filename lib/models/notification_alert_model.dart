@@ -7,6 +7,11 @@ import '/models/report_model.dart';
 ///
 /// [responderNote] and [responderAttachment] are raised when the assigned
 /// responder adds a note or uploads a file to an active response.
+///
+/// [cancelled] is raised when this station's response moves to `cancelled`
+/// (the reporter cancelled, or a dispatcher confirmed the reporter's cancel
+/// request). Stored as `cancelled`; builds that predate it skip the entry
+/// (see [NotificationAlertModel.tryFromMap]).
 enum NotificationEventType {
   newReport,
   dispatched,
@@ -14,6 +19,7 @@ enum NotificationEventType {
   resolved,
   responderNote,
   responderAttachment,
+  cancelled,
 }
 
 /// A lightweight, display-only projection of a [ReportModel] event, used by
@@ -35,9 +41,16 @@ class NotificationAlertModel {
   final bool isRead;
 
   /// Extra line for [NotificationEventType.responderNote] (the note's text,
-  /// shortened) and [NotificationEventType.responderAttachment] (what was
-  /// uploaded, e.g. `a photo (scene.jpg)`). '' for every other type.
+  /// shortened), [NotificationEventType.responderAttachment] (what was
+  /// uploaded, e.g. `a photo (scene.jpg)`) and [NotificationEventType.cancelled]
+  /// (who cancelled: [cancelledByReporter] or [cancelledByDispatcher], '' when
+  /// unknown). '' for every other type.
   final String detail;
+
+  /// `responses.cancelledBy` values, as written by the mobile cancelReport
+  /// function and by confirmCancelRequest.
+  static const cancelledByReporter = 'reporter';
+  static const cancelledByDispatcher = 'dispatcher';
 
   /// How many notes / files this one notification stands for. One snapshot
   /// can carry several, and they are shown as one consolidated entry.
@@ -81,6 +94,12 @@ class NotificationAlertModel {
       NotificationEventType.responderNote ||
       NotificationEventType.responderAttachment =>
         occurredAt ?? DateTime.now(),
+      // The station's own cancellation time. A dispatcher's pending write has
+      // no server timestamp yet, hence the DateTime.now() fallback.
+      NotificationEventType.cancelled => occurredAt ??
+          report.response?.cancelledAt ??
+          report.cancelledAt ??
+          DateTime.now(),
     };
 
     return NotificationAlertModel(
@@ -125,6 +144,10 @@ class NotificationAlertModel {
       // Tied to the dispatch it belongs to.
       NotificationEventType.onScene => '${report.reportID}_onScene_$dispatchedMs',
       NotificationEventType.resolved => '${report.reportID}_resolved_$resolvedMs',
+      // One cancellation per report per station (a dispatcher belongs to one
+      // station), so a replay, or a second path noticing the same cancel,
+      // lands on the same log entry.
+      NotificationEventType.cancelled => '${report.reportID}_cancelled',
       NotificationEventType.responderNote =>
         '${report.reportID}_responderNote_$idKey',
       NotificationEventType.responderAttachment =>
@@ -147,6 +170,17 @@ class NotificationAlertModel {
             : 'A responder is now on scene.';
       case NotificationEventType.resolved:
         return 'Report $referenceNumber has been resolved.';
+      case NotificationEventType.cancelled:
+        final target = referenceNumber.isEmpty
+            ? 'this report'
+            : 'report $referenceNumber';
+        if (detail == cancelledByReporter) {
+          return 'The reporter cancelled $target.';
+        }
+        if (detail == cancelledByDispatcher) {
+          return 'A dispatcher cancelled $target.';
+        }
+        return 'The report was cancelled: $target.';
       case NotificationEventType.responderNote:
         final who = assignedResponderName.isNotEmpty
             ? assignedResponderName

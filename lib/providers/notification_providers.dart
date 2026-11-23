@@ -22,7 +22,7 @@ final notificationHistoryRepositoryProvider =
 
 /// Emits one item per thing that happens on the signed-in dispatcher's
 /// station's responses: a lifecycle change (new / dispatched / onScene /
-/// resolved), a responder note or attachment, or a silent report-update
+/// resolved / cancelled), a responder note or attachment, or a silent report-update
 /// signal that only rings the chime.
 /// Re-subscribes automatically if the dispatcher (and therefore their
 /// station) changes.
@@ -175,6 +175,14 @@ class NotificationCenterNotifier extends Notifier<NotificationCenterState> {
           type: event.report.reportType,
         )) {
           ref.read(newReportSoundProvider).play();
+        }
+      case NotificationEventType.cancelled:
+        // The reporter (or a colleague) cancelled: the same chime as any other
+        // update to a report. Reached once per cancellation, because the
+        // deterministic ID drops replays above. The dispatcher's own
+        // confirmation of a cancel request is logged but stays silent.
+        if (!event.fromLocalWrite) {
+          ref.read(reportUpdateSoundProvider).play();
         }
       case NotificationEventType.responderNote:
       case NotificationEventType.responderAttachment:

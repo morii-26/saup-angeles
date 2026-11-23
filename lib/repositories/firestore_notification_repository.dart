@@ -49,8 +49,8 @@ class FirestoreNotificationRepository implements NotificationRepository {
     var caughtUp = false;
 
     // `reports/{id}` listeners, one per response that is still being worked.
-    // A resolved response has none, so a report that is done can never ring
-    // the update chime, however it is edited afterwards.
+    // A closed (resolved or cancelled) response has none, so a report that is
+    // done can never ring the update chime, however it is edited afterwards.
     final reportSubs =
         <String, StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>{};
     final reportPrints = <String, String>{};
@@ -67,6 +67,7 @@ class FirestoreNotificationRepository implements NotificationRepository {
       int itemCount = 1,
       String idKey = '',
       DateTime? occurredAt,
+      bool fromLocalWrite = false,
     }) {
       pending = pending.then((_) async {
         if (controller.isClosed) return;
@@ -88,6 +89,7 @@ class FirestoreNotificationRepository implements NotificationRepository {
               itemCount: itemCount,
               idKey: idKey,
               occurredAt: occurredAt,
+              fromLocalWrite: fromLocalWrite,
             ),
           );
         } catch (e) {
@@ -104,11 +106,11 @@ class FirestoreNotificationRepository implements NotificationRepository {
     }
 
     // Keeps exactly one `reports/{id}` listener per response that is not
-    // resolved. Its first snapshot only records the document's fingerprint.
+    // closed. Its first snapshot only records the document's fingerprint.
     void syncReportListener(ResponseModel response) {
       final id = response.reportID;
 
-      if (response.status == ReportStatus.resolved) {
+      if (response.status.isClosed) {
         unawaited(dropReportListener(id));
         return;
       }
@@ -151,7 +153,20 @@ class FirestoreNotificationRepository implements NotificationRepository {
 
       if (delta.statusChanged) {
         final eventType = _eventTypeForStatus(response.status);
-        if (eventType != null) emit(eventType, response);
+
+        if (eventType != null) {
+          // The cancellation carries who cancelled and when; the other
+          // lifecycle events take what they need from the report itself.
+          final cancelled = eventType == NotificationEventType.cancelled;
+
+          emit(
+            eventType,
+            response,
+            detail: cancelled ? response.cancelledBy : '',
+            occurredAt: cancelled ? response.cancelledAt : null,
+            fromLocalWrite: localWrite,
+          );
+        }
       }
 
       if (delta.hasNewNotes) {
@@ -216,7 +231,11 @@ class FirestoreNotificationRepository implements NotificationRepository {
               if (change.type == DocumentChangeType.added) {
                 tracker.seed(response);
                 syncReportListener(response);
-                emit(NotificationEventType.newReport, response);
+                // A response that shows up already closed (cancelled before it
+                // reached this station's query) is history, not a new report.
+                if (!response.status.isClosed) {
+                  emit(NotificationEventType.newReport, response);
+                }
                 continue;
               }
 
@@ -278,10 +297,11 @@ class FirestoreNotificationRepository implements NotificationRepository {
         return NotificationEventType.onScene;
       case ReportStatus.resolved:
         return NotificationEventType.resolved;
+      case ReportStatus.cancelled:
+        return NotificationEventType.cancelled;
       case ReportStatus.pending:
       case ReportStatus.accepted:
       case ReportStatus.held:
-      case ReportStatus.cancelled:
         return null;
     }
   }

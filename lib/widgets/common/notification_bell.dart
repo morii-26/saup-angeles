@@ -54,17 +54,19 @@ class _NotificationBellState extends ConsumerState<NotificationBell> {
     // Same options the dispatcher gets from the tab that normally lists the
     // report: Reports (view only, export, reopen) once it is resolved, Live
     // Incidents (dispatch, priority, tracking) while it is still open. The
-    // dialog also checks the report's live status itself.
+    // dialog also checks the report's live status itself. A cancelled report
+    // is closed too: nothing to dispatch or re-prioritise.
     final report = ref.read(reportByIdProvider(alert.reportId));
     final resolved = report?.status == ReportStatus.resolved;
+    final closed = resolved || report?.status == ReportStatus.cancelled;
 
     unawaited(
       showReportDetailDialog(
         context,
         alert.reportId,
-        allowDispatch: !resolved,
-        allowPriorityEdit: !resolved,
-        allowFireTypeEdit: !resolved,
+        allowDispatch: !closed,
+        allowPriorityEdit: !closed,
+        allowFireTypeEdit: !closed,
         allowExportPdf: resolved,
         allowTrackResponder: true,
         allowPrankFlag: true,

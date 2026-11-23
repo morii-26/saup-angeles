@@ -181,8 +181,10 @@ class _NotificationTile extends ConsumerWidget {
   // ─── Navigation ─────────────────────────────────────────────────────────
 
   /// newReport / dispatched / onScene -> Live Incidents.
-  /// resolved -> Reports.
-  bool get _opensLiveIncidents => alert.type != NotificationEventType.resolved;
+  /// resolved / cancelled -> Reports (a closed report leaves Live Incidents).
+  bool get _opensLiveIncidents =>
+      alert.type != NotificationEventType.resolved &&
+      alert.type != NotificationEventType.cancelled;
 
   Widget _buildNavButton(BuildContext context, WidgetRef ref, Color color) {
     final live = _opensLiveIncidents;

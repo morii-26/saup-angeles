@@ -11,7 +11,8 @@ sealed class StationActivity {
 
 /// A single thing that happened to a report at one station: its response was
 /// created, a responder was dispatched, that responder arrived on scene, the
-/// response was resolved, or the responder added a note / uploaded a file.
+/// response was resolved or cancelled, or the responder added a note /
+/// uploaded a file.
 final class ReportNotificationEvent extends StationActivity {
   const ReportNotificationEvent({
     required this.type,
@@ -20,6 +21,7 @@ final class ReportNotificationEvent extends StationActivity {
     this.itemCount = 1,
     this.idKey = '',
     this.occurredAt,
+    this.fromLocalWrite = false,
   });
 
   final NotificationEventType type;
@@ -35,6 +37,11 @@ final class ReportNotificationEvent extends StationActivity {
   final int itemCount;
   final String idKey;
   final DateTime? occurredAt;
+
+  /// The change came from this browser's own pending write (for example the
+  /// dispatcher confirming a cancel request). It is still logged, but it never
+  /// needs a sound: the dispatcher caused it.
+  final bool fromLocalWrite;
 }
 
 /// A genuine change to a report that is still being worked (the `reports`
@@ -54,8 +61,10 @@ abstract class NotificationRepository {
   ///
   /// Guarantees:
   ///  * the initial load of responses and reports emits nothing;
-  ///  * nothing is emitted for a response once it is resolved (apart from the
-  ///    resolved event itself), nor for the dispatcher's own pending writes;
+  ///  * nothing is emitted for a response once it is closed, i.e. resolved or
+  ///    cancelled (apart from the resolved / cancelled event itself);
+  ///  * a response that is already cancelled when it is first seen (initial
+  ///    load, or entering the query later) emits nothing;
   ///  * a snapshot that changes no field a dispatcher acts on emits nothing.
   Stream<StationActivity> watchStationActivity(
     EmergencyType department,
