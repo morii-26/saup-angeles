@@ -57,17 +57,16 @@ service cloud.firestore {
         || (isSubAdmin() && key in adminDoc().get('privileges', []));
     }
 
-    // Citizen accounts are read by the three tabs that work on them.
+    // Citizen accounts are read by the two tabs that work on them.
     function canReadCitizens() {
-      return adminCan('verify_users') || adminCan('guardian_consent')
-        || adminCan('prank_appeals');
+      return adminCan('verify_users') || adminCan('guardian_consent');
     }
 
-    // Reports (and their responses) are read by the tabs that show incidents;
-    // Prank Appeals shows the held reports.
+    // Reports (and their responses) are read by the tabs that show incidents.
+    // The `prank_appeals` privilege was retired with the Prank Appeals tab: a
+    // legacy sub-role document that still lists it gains nothing from it.
     function canReadReports() {
-      return adminCan('all_reports') || adminCan('global_map')
-        || adminCan('prank_appeals');
+      return adminCan('all_reports') || adminCan('global_map');
     }
 
     // The one legitimate way an owner may touch verification fields:
@@ -619,9 +618,9 @@ service cloud.firestore {
                   && adminCan('all_reports'))
               || (request.resource.data.action == 'user.consent_limit_reset'
                   && adminCan('guardian_consent'))
-              // NEW (prank appeals): the Super Admin's "Lift lock".
+              // LEGACY (retired Prank Appeals tab): primary Super Admin only.
               || (request.resource.data.action == 'user.prank_lock_lifted'
-                  && adminCan('prank_appeals'))
+                  && isSuperAdmin())
             )
           )
           || (
@@ -883,7 +882,9 @@ service cloud.firestore {
           // setReportPrankFlag function counts only flags made AFTER that
           // moment, so earlier flags stay on record but cannot re-lock the
           // account the instant it is unlocked.
-          adminCan('prank_appeals')
+          // The Prank Appeals tab is gone, so this is the primary Super
+          // Admin's alone (no sub-role privilege opens it any more).
+          isSuperAdmin()
           && (
             resource.data.get('deactivationReason', '') == 'prank_reports'
             || resource.data.get('reportingBanned', false) == true
@@ -1154,12 +1155,12 @@ service cloud.firestore {
     // adjusts the strike and writes the audit entry + notification.
     match /prank_disputes/{reportId} {
       allow read: if request.auth != null
-        && (adminCan('prank_appeals')
+        && (isSuperAdmin()
             || request.auth.uid == resource.data.get('userID', '')
             // [Pranks tab] the dispatcher of a station that holds the report.
             || (isDispatcher() && dispatcherHasResponse(reportId)));
       allow create, delete: if false;
-      allow update: if adminCan('prank_appeals')
+      allow update: if isSuperAdmin()
         && resource.data.get('status', '') == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'reviewedBy', 'reviewedAt', 'reviewNote'])

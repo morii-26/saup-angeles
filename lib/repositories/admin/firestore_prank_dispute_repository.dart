@@ -4,9 +4,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '/enum/prank_dispute_status.dart';
 import '/models/admin/prank_dispute_model.dart';
 
-/// Reads and decides `prank_disputes` (see PrankDispute). Rules: only a Super
-/// Admin or a Dispatcher of the station that holds the report may update, only
-/// while pending, and only the review fields.
+/// Reads and decides `prank_disputes` (see PrankDispute). Rules: a Dispatcher
+/// of the station that holds the report decides it, only while pending, and
+/// only the review fields.
 class FirestorePrankDisputeRepository {
   final FirebaseFirestore _firestore;
   final FirebaseAuth _auth;
@@ -19,23 +19,6 @@ class FirestorePrankDisputeRepository {
 
   CollectionReference<Map<String, dynamic>> get _col =>
       _firestore.collection('prank_disputes');
-
-  /// Every dispute, pending first then newest first. Sorted here so the query
-  /// needs no composite index.
-  Stream<List<PrankDispute>> watchDisputes() {
-    return _col.snapshots().map((snap) {
-      final list = [
-        for (final d in snap.docs) PrankDispute.fromMap(d.data(), d.id),
-      ];
-
-      list.sort((a, b) {
-        if (a.isPending != b.isPending) return a.isPending ? -1 : 1;
-        return (b.createdAt ?? DateTime(0)).compareTo(a.createdAt ?? DateTime(0));
-      });
-
-      return list;
-    });
-  }
 
   /// One dispute, live. Null while none has been filed for [reportId]. A
   /// Dispatcher may only read the dispute of a report their station holds, so
@@ -79,32 +62,6 @@ class FirestorePrankDisputeRepository {
       'reviewedByUid': uid,
       'reviewedAt': FieldValue.serverTimestamp(),
       'reviewNote': trimmed.length > 500 ? trimmed.substring(0, 500) : trimmed,
-    });
-  }
-
-  /// Super Admin: approves or rejects a pending dispute. [note] is optional
-  /// (max 500).
-  Future<void> decide(
-    String reportId, {
-    required bool approve,
-    String? note,
-  }) async {
-    final uid = _auth.currentUser?.uid;
-
-    if (uid == null) throw StateError('Not signed in.');
-
-    final trimmed = note?.trim() ?? '';
-
-    await _col.doc(reportId).update({
-      'status': (approve
-              ? PrankDisputeStatusEnum.approved
-              : PrankDisputeStatusEnum.rejected)
-          .value,
-      'reviewedBy': uid,
-      'reviewedAt': FieldValue.serverTimestamp(),
-      'reviewNote': trimmed.isEmpty
-          ? null
-          : (trimmed.length > 500 ? trimmed.substring(0, 500) : trimmed),
     });
   }
 }

@@ -23,7 +23,7 @@ class RestoreOutcome {
 }
 
 /// Every method returns an error message for the person, or null on success
-/// (same convention as PrankAppealViewModel). The lists refresh by
+/// (same convention as the other admin ViewModels). The lists refresh by
 /// themselves: the `backups` stream is live.
 class BackupViewModel extends Notifier<BackupState> {
   @override

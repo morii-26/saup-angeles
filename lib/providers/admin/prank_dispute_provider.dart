@@ -14,9 +14,3 @@ final prankDisputeForReportProvider =
     StreamProvider.autoDispose.family<PrankDispute?, String>((ref, reportId) {
   return ref.watch(prankDisputeRepositoryProvider).watchDispute(reportId);
 });
-
-/// Live list of prank disputes (pending first).
-final prankDisputesProvider =
-    StreamProvider.autoDispose<List<PrankDispute>>((ref) {
-  return ref.watch(prankDisputeRepositoryProvider).watchDisputes();
-});

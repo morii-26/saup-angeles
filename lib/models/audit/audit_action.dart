@@ -258,8 +258,9 @@ enum AuditAction {
     'Consent send limit reset',
   ),
 
-  // Prank appeals: a Super Admin lifts a prank lock (written by the web app;
-  // the flag / unflag entries themselves are written by the Cloud Function).
+  // LEGACY: a Super Admin lifted a prank lock from the retired Prank Appeals
+  // tab. No new entries are written, but KEEP this value: old audit rows still
+  // carry `user.prank_lock_lifted` and the Audit Logs view must decode them.
   userPrankLockLifted(
     'user.prank_lock_lifted',
     AuditCategory.userManagement,

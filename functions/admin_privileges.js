@@ -28,8 +28,8 @@ const PRIVILEGE_GROUPS = Object.freeze([
   },
   {
     id: "moderation",
-    label: "Moderation & Appeals",
-    privileges: ["prank_appeals", "all_reports", "global_map"],
+    label: "Reports & Oversight",
+    privileges: ["all_reports", "global_map"],
   },
   {
     id: "system",
@@ -51,7 +51,6 @@ const PRIVILEGE_GROUPS = Object.freeze([
 const PRIVILEGE_LABELS = Object.freeze({
   verify_users: "Verify users",
   guardian_consent: "Guardian Consent",
-  prank_appeals: "Prank Appeals",
   all_reports: "All Reports",
   global_map: "Global Map",
   stations_management: "Emergency Services",
@@ -59,6 +58,14 @@ const PRIVILEGE_LABELS = Object.freeze({
   audit_logs: "Audit Logs",
   backups: "Backup & Restore",
 });
+
+/**
+ * Keys that used to be privileges and no longer are. Old `superAdmins`
+ * documents (and a stale cached web app) may still carry them. They grant
+ * nothing, and normalizePrivileges() drops them quietly instead of refusing
+ * the whole request, so the next save cleans the document.
+ */
+const RETIRED_PRIVILEGES = Object.freeze(["prank_appeals"]);
 
 /** Every key, in catalog order. */
 const ALL_PRIVILEGES = Object.freeze(
@@ -69,7 +76,8 @@ const ALL_PRIVILEGES = Object.freeze(
  * Checks a privilege list sent by the app and returns it cleaned: unique,
  * in catalog order. An empty list is refused (such an account could only
  * open Dashboard and Profile), and so is any key that is not in the
- * catalog, so a caller cannot store a privilege that does not exist.
+ * catalog, so a caller cannot store a privilege that does not exist. A
+ * retired key (see RETIRED_PRIVILEGES) is ignored rather than refused.
  *
  * @param {*} input The submitted value.
  * @return {string[]} The cleaned keys.
@@ -85,6 +93,8 @@ function normalizePrivileges(input) {
   const wanted = new Set();
 
   for (const key of input) {
+    if (typeof key === "string" && RETIRED_PRIVILEGES.includes(key)) continue;
+
     if (typeof key !== "string" || !ALL_PRIVILEGES.includes(key)) {
       throw new HttpsError(
           "invalid-argument",
@@ -165,5 +175,6 @@ module.exports = {
   SUB_ADMIN_ROLE,
   PRIVILEGE_GROUPS,
   ALL_PRIVILEGES,
+  RETIRED_PRIVILEGES,
   normalizePrivileges,
 };

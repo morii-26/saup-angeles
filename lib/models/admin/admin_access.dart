@@ -31,7 +31,6 @@ class AdminAccess {
     SuperAdminTabs.emergencyServices,
     SuperAdminTabs.userVerification,
     SuperAdminTabs.guardianConsent,
-    SuperAdminTabs.prankAppeals,
     SuperAdminTabs.allReports,
     SuperAdminTabs.globalMap,
     SuperAdminTabs.auditLogs,

@@ -269,8 +269,8 @@ class CitizenUser {
   final bool possibleDuplicate;
 
   /// Whether the account is locked BY the prank-report feature (not
-  /// deactivated for any other reason) at [now]: the accounts the Appeals tab
-  /// lists. A suspension drops out of this by itself when it ends.
+  /// deactivated for any other reason) at [now]. A suspension drops out of
+  /// this by itself when it ends.
   bool prankLockedAt(DateTime now) =>
       reportingBanned ||
       legacyPrankLock ||
@@ -345,7 +345,7 @@ class CitizenUser {
   };
 
   // Prank moderation audit fields. They stay in Firestore (written by the
-  // setReportPrankFlag Cloud Function and the Prank Appeals lift-lock) but are
+  // setReportPrankFlag Cloud Function and the legacy lift-lock) but are
   // not shown in the User Review Dialog's generic "Profile Details" list.
   static const _prankAuditKeys = {
     'prankWarningAt',

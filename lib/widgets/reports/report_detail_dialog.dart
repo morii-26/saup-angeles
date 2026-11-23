@@ -1483,12 +1483,12 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
       PrankFlagOutcome.suspended =>
         'Flagged as prank. This is prank report #${result.strikeCount}, so the '
             'reporter\'s online reporting is suspended for '
-            '${result.strikeCount == 2 ? 7 : 30} days. Their reports were '
-            'moved to the Super Admin\'s Prank Appeal tab.',
+            '${result.strikeCount == 2 ? 7 : 30} days. Their reports are '
+            'held out of Live Incidents and Reports while it lasts.',
       PrankFlagOutcome.banned =>
         'Flagged as prank. This is prank report #${result.strikeCount}, so the '
-            'reporter\'s online reporting has been banned. Their reports were '
-            'moved to the Super Admin\'s Prank Appeal tab.',
+            'reporter\'s online reporting has been banned. Their reports are '
+            'held out of Live Incidents and Reports.',
       PrankFlagOutcome.restored =>
         'Prank flag removed. The reporter\'s online reporting was restored.',
       PrankFlagOutcome.unflagged => 'Prank flag removed.',

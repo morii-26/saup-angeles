@@ -20,8 +20,8 @@ enum AdminPrivilegeGroup {
   ),
   moderation(
     'moderation',
-    'Moderation & Appeals',
-    'Prank appeals and oversight of incidents.',
+    'Reports & Oversight',
+    'Reports and live incidents across every department.',
     Icons.gavel_outlined,
   ),
   system(
@@ -60,14 +60,6 @@ enum AdminPrivilege {
     'Monitor parental consent for minor accounts and reset the consent '
         'email limit.',
     SuperAdminTabs.guardianConsent,
-  ),
-  prankAppeals(
-    'prank_appeals',
-    AdminPrivilegeGroup.moderation,
-    'Prank Appeals',
-    'See suspended or banned accounts and their held reports, and lift a '
-        'lock.',
-    SuperAdminTabs.prankAppeals,
   ),
   allReports(
     'all_reports',
@@ -131,8 +123,10 @@ enum AdminPrivilege {
   final int tab;
 
   /// The privilege stored under [key], or null for a key this version of the
-  /// app does not know (a newer deploy may add some): it is skipped, never
-  /// an error.
+  /// app does not know: a newer deploy may add some, and a retired one such
+  /// as the legacy `prank_appeals` key may still sit in old `superAdmins`
+  /// documents. Both are skipped, never an error, so no unknown badge is
+  /// drawn and the key is dropped the next time the privileges are saved.
   static AdminPrivilege? fromKey(String key) {
     for (final privilege in values) {
       if (privilege.key == key) return privilege;

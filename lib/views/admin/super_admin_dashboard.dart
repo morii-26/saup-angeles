@@ -11,7 +11,6 @@ import '/providers/admin/admin_access_provider.dart';
 import '/providers/admin/admin_banner_provider.dart';
 import '/providers/admin/admin_notification_provider.dart';
 import '/providers/admin/global_map_provider.dart';
-import '/providers/admin/prank_appeal_provider.dart';
 import '/providers/admin/super_admin_navigation_provider.dart';
 import '/providers/admin/user_verification_provider.dart';
 import '/services/audio/report_update_sound.dart';
@@ -29,7 +28,6 @@ import 'emergency_services_view.dart';
 import 'global_map_view.dart';
 import 'global_reports_view.dart';
 import 'guardian_consent_view.dart';
-import 'prank_appeals_view.dart';
 import 'super_admin_overview_view.dart';
 import 'super_admin_profile_view.dart';
 import 'user_verification_view.dart';
@@ -76,12 +74,6 @@ class SuperAdminDashboardPage extends ConsumerWidget {
       label: 'Guardian Consent',
       pageTitle: 'Guardian Consent',
       pageSubtitle: 'Monitor parental consent for minor accounts',
-    ),
-    DashboardNavItem(
-      icon: Icons.gpp_maybe_outlined,
-      label: 'Prank Appeals',
-      pageTitle: 'Prank Appeals',
-      pageSubtitle: 'Suspended or banned accounts and their held reports',
     ),
     DashboardNavItem(
       icon: Icons.description_outlined,
@@ -140,9 +132,6 @@ class SuperAdminDashboardPage extends ConsumerWidget {
     final canVerify = access.can(AdminPrivilege.verifyUsers);
     final pendingVerifications =
         canVerify ? ref.watch(pendingVerificationCountProvider) : 0;
-    final lockedForPranks = access.can(AdminPrivilege.prankAppeals)
-        ? ref.watch(prankLockedCountProvider)
-        : 0;
 
     // Real-time arrivals: the notifyVerificationArrival Cloud Function writes
     // an admin_notifications document when a citizen finishes setting up or
@@ -215,8 +204,6 @@ class SuperAdminDashboardPage extends ConsumerWidget {
         if (visible.contains(SuperAdminTabs.userVerification))
           visible.indexOf(SuperAdminTabs.userVerification):
               pendingVerifications,
-        if (visible.contains(SuperAdminTabs.prankAppeals))
-          visible.indexOf(SuperAdminTabs.prankAppeals): lockedForPranks,
       },
       // Top right of the header: the notification bell (same pattern as the
       // Dispatcher's), then the profile chip.
@@ -261,7 +248,6 @@ class SuperAdminDashboardPage extends ConsumerWidget {
         SuperAdminTabs.emergencyServices => const EmergencyServicesView(),
         SuperAdminTabs.userVerification => const UserVerificationView(),
         SuperAdminTabs.guardianConsent => const GuardianConsentView(),
-        SuperAdminTabs.prankAppeals => const PrankAppealsView(),
         SuperAdminTabs.allReports => GlobalReportsView(
             // "Show on map" is offered only to accounts that may open the map.
             onShowOnMap:

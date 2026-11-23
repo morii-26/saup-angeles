@@ -17,6 +17,7 @@ const {
   isAnyAdminDoc,
   PRIVILEGE_LABELS,
   summarizePrivileges,
+  RETIRED_PRIVILEGES,
 } = require("./admin_privileges");
 
 test("every privilege key is unique and snake_case", () => {
@@ -37,6 +38,33 @@ test("normalizePrivileges dedupes and returns catalog order", () => {
   assert.deepEqual(
       normalizePrivileges(["backups", "verify_users", "backups"]),
       ["verify_users", "backups"],
+  );
+});
+
+test("a retired key is dropped quietly, never stored", () => {
+  assert.ok(RETIRED_PRIVILEGES.includes("prank_appeals"));
+  assert.ok(!ALL_PRIVILEGES.includes("prank_appeals"));
+
+  assert.deepEqual(
+      normalizePrivileges(["prank_appeals", "backups"]),
+      ["backups"],
+  );
+});
+
+test("a list holding only a retired key is still refused as empty", () => {
+  assert.throws(
+      () => normalizePrivileges(["prank_appeals"]),
+      (error) => error.code === "invalid-argument",
+  );
+});
+
+test("a legacy prank_appeals key grants nothing in the summary", () => {
+  assert.deepEqual(
+      summarizePrivileges(["prank_appeals", "backups"]),
+      [{
+        label: "System & Station Administration",
+        items: ["Backup & Restore"],
+      }],
   );
 });
 
