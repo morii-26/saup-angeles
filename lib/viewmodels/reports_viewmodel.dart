@@ -540,6 +540,15 @@ class ReportViewModel extends Notifier<ReportState> {
         }
       }
 
+      // Apply the new flag locally now. The Cloud Function has committed, so
+      // the stream is about to say the same thing; this just removes the pin
+      // and the table row without waiting for that snapshot. The stream's
+      // value replaces it right after.
+      _allReports = [
+        for (final r in _allReports)
+          r.reportID == reportId ? r.copyWith(isPrank: result.isPrank) : r,
+      ];
+
       state = state.copyWith(errorMessage: null);
       _applyHold();
 

@@ -129,8 +129,12 @@ class PaginatedReportsTable extends ConsumerWidget {
     );
     final bool concernColumn = showConcernType ?? (dispatcherIsPolice == true);
 
-    final actionWidth = 84.0 +
-        (onFocusOnMap != null ? 32.0 : 0.0) +
+    // Action column = [Go to pin][Track][View], every part a fixed slot, with
+    // View always the rightmost. The header label is centred over the View
+    // slot (see leadingInset below), so it sits squarely above the View
+    // buttons on every row, whichever icons a row has.
+    final actionWidth = _viewSlotWidth +
+        (onFocusOnMap != null ? _pinSlotWidth : 0.0) +
         (onTrack != null ? _trackSlotWidth : 0.0);
 
     final chosen = selectedIds;
@@ -196,14 +200,16 @@ class PaginatedReportsTable extends ConsumerWidget {
           ],
           const _FixedColHeader('Assigned Unit', width: _unitWidth),
           const _FixedColHeader('Priority', width: _priorityWidth),
-          // Centered, like the buttons beneath it: a TextButton has its own
-          // internal padding, so a left- or right-aligned header would sit
-          // visibly off from the "View" label.
+          // Centred over the View slot only (the icon slots to its left are
+          // skipped by leadingInset): a TextButton has its own internal
+          // padding, so a left- or right-aligned header would sit visibly off
+          // from the "View" label.
           _FixedColHeader(
             'Action',
             width: actionWidth,
             alignment: Alignment.center,
             padRight: false,
+            leadingInset: actionWidth - _viewSlotWidth,
           ),
         ],
       ),
@@ -393,8 +399,12 @@ class _AssignedUnitCell extends StatelessWidget {
   }
 }
 
-/// Fixed slot for the "Track responder" icon button in the Action column.
+/// Fixed slots of the Action column, left to right: "Go to pin" (Live
+/// Incidents only), "Track responder" (when the view offers it), then View.
+/// Fixed so the View buttons line up down the column and under the header.
+const _pinSlotWidth = 40.0;
 const _trackSlotWidth = 40.0;
+const _viewSlotWidth = 72.0;
 
 /// Smallest the two flexible columns may get before the table scrolls
 /// sideways instead of squeezing them (kept in the 2:3 flex ratio).
@@ -485,11 +495,16 @@ class _FixedColHeader extends StatelessWidget {
   /// width; the Action column (buttons) does not.
   final bool padRight;
 
+  /// Space kept clear on the left of the label, so it can be centred over
+  /// just the right-hand part of the column (the Action column's View slot).
+  final double leadingInset;
+
   const _FixedColHeader(
     this.label, {
     required this.width,
     this.alignment = Alignment.centerLeft,
     this.padRight = true,
+    this.leadingInset = 0,
   });
 
   @override
@@ -497,7 +512,10 @@ class _FixedColHeader extends StatelessWidget {
     return SizedBox(
       width: width,
       child: Padding(
-        padding: EdgeInsets.only(right: padRight ? _cellGap : 0),
+        padding: EdgeInsets.only(
+          left: leadingInset,
+          right: padRight ? _cellGap : 0,
+        ),
         child: Align(
           alignment: alignment,
           child: Text(
@@ -1122,19 +1140,22 @@ class _ReportRow extends ConsumerWidget {
           SizedBox(
             width: actionWidth,
             child: Row(
-              // Centered to match the centered ACTION header.
-              mainAxisAlignment: MainAxisAlignment.center,
+              // Icon slots on the left, View in its own slot on the right:
+              // the ACTION header is centred over that View slot.
               children: [
                 if (onFocusOnMap != null)
-                  IconButton(
-                    tooltip: 'Go to pin on map',
-                    visualDensity: VisualDensity.compact,
-                    iconSize: 18,
-                    icon: Icon(
-                      Icons.my_location,
-                      color: isSelected ? AppColors.brand : AppColors.text2,
+                  SizedBox(
+                    width: _pinSlotWidth,
+                    child: IconButton(
+                      tooltip: 'Go to pin on map',
+                      visualDensity: VisualDensity.compact,
+                      iconSize: 18,
+                      icon: Icon(
+                        Icons.my_location,
+                        color: isSelected ? AppColors.brand : AppColors.text2,
+                      ),
+                      onPressed: onFocusOnMap,
                     ),
-                    onPressed: onFocusOnMap,
                   ),
                 if (onTrack != null)
                   SizedBox(
@@ -1152,9 +1173,14 @@ class _ReportRow extends ConsumerWidget {
                           )
                         : null,
                   ),
-                TextButton(
-                  onPressed: onView,
-                  child: const Text('View'),
+                SizedBox(
+                  width: _viewSlotWidth,
+                  child: Center(
+                    child: TextButton(
+                      onPressed: onView,
+                      child: const Text('View'),
+                    ),
+                  ),
                 ),
               ],
             ),

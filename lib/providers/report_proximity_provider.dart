@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '/utils/report_proximity.dart';
-import '/viewmodels/report_pagination_viewmodel.dart';
-import '/viewmodels/reports_viewmodel.dart';
+import '/viewmodels/report_pagination_viewmodel.dart'
+    show liveIncidentReportsProvider;
 
 /// Report density for the Live Incidents table: reportID -> how many OTHER
 /// people reported the same kind of incident nearby (same type, within 300 m,
@@ -14,10 +14,7 @@ import '/viewmodels/reports_viewmodel.dart';
 /// updated when a new neighbour arrives. Recomputed only when the reports
 /// change.
 final reportProximityProvider = Provider<Map<String, ProximityInfo>>((ref) {
-  final reports = ref.watch(reportProvider.select((s) => s.reports));
+  final live = ref.watch(liveIncidentReportsProvider);
 
-  return {
-    for (final r in reports)
-      if (liveReportStatuses.contains(r.status)) r.reportID: proximityFor(r),
-  };
+  return {for (final r in live) r.reportID: proximityFor(r)};
 });

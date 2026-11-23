@@ -34,23 +34,42 @@ final allReportsProvider = Provider<List<ReportModel>>((ref) {
   return sortByPriorityThenNewest(applyReportFilters(reports, filter));
 });
 
-/// Only pending / accepted / dispatched / onScene, further narrowed by the
-/// Live Incidents tab's own status/priority filters (see
-/// liveIncidentsFilterProvider), ordered by priority (Critical to Low) and
-/// newest first within a priority. Used by both the table and the map, so
-/// filtering incidents also filters the map pins.
+/// The ONE list every Live Incidents surface starts from: the station's
+/// reports that are still live (pending / accepted / dispatched / onScene /
+/// held) and NOT flagged as a prank.
+///
+/// A prank-flagged report is not an incident to dispatch to, so it is left
+/// out here, once, instead of in each consumer. The Live Incidents table, its
+/// map pins and accuracy circles, the Full Map, the dashboard map, the
+/// initial-focus target and the proximity badges all derive from this list,
+/// so they can never disagree about whether a report is on screen.
+///
+/// Un-flagging a report puts it straight back (if its status is still live).
+/// The raw `reportProvider` state is untouched: the Reports tab, the detail
+/// dialog and the prank appeal flow still see the flagged report.
+final liveIncidentReportsProvider = Provider<List<ReportModel>>((ref) {
+  final reports = ref.watch(reportProvider.select((s) => s.reports));
+
+  return [
+    for (final r in reports)
+      if (liveReportStatuses.contains(r.status) && !r.isPrank) r,
+  ];
+});
+
+/// [liveIncidentReportsProvider], further narrowed by the Live Incidents
+/// tab's own filters (see liveIncidentsFilterProvider), ordered by priority
+/// (Critical to Low) and newest first within a priority. Used by both the
+/// table and the map, so filtering incidents also filters the map pins.
 ///
 /// Sorted here rather than in the repository on purpose: this provider
 /// recomputes on every report-stream update, so a report arriving (or having
 /// its priority changed) falls into its place at once, and a newer Low report
 /// can never jump above an older Critical one.
 final activeReportsProvider = Provider<List<ReportModel>>((ref) {
-  final reports = ref.watch(reportProvider.select((s) => s.reports));
+  final live = ref.watch(liveIncidentReportsProvider);
   final filter = ref.watch(liveIncidentsFilterProvider);
 
-  final liveOnly = reports.where((r) => liveReportStatuses.contains(r.status));
-
-  return sortByPriorityThenNewest(applyReportFilters(liveOnly, filter));
+  return sortByPriorityThenNewest(applyReportFilters(live, filter));
 });
 
 // ─── ViewModel ─────────────────────────────────────────────────────────────

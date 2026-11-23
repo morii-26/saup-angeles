@@ -4,8 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '/models/report_model.dart';
 import '/utils/map_reports.dart';
 import '/utils/report_sorting.dart';
-import '/viewmodels/report_pagination_viewmodel.dart' show liveReportStatuses;
-import '/viewmodels/reports_viewmodel.dart';
+import '/viewmodels/report_pagination_viewmodel.dart'
+    show liveIncidentReportsProvider;
 
 /// What the dashboard map draws: the station's live incidents that can be
 /// shown inside Angeles City.
@@ -60,19 +60,17 @@ class DashboardMapReports {
   int get hashCode => Object.hash(outsideCity, Object.hashAll(_signature));
 }
 
-/// Live incidents for the dashboard map, straight from the station's reports
-/// stream (the same one Live Incidents uses), so a new, re-prioritised,
-/// resolved or cancelled incident appears, changes or clears at once.
+/// Live incidents for the dashboard map, from [liveIncidentReportsProvider]
+/// (the same source the Live Incidents table and map use), so a new,
+/// re-prioritised, resolved, cancelled or prank-flagged incident appears,
+/// changes or clears at once.
 ///
 /// Same statuses as the Live Incidents tab (pending, accepted, dispatched,
-/// on scene, held), but independent of that tab's filters: filtering there
-/// must not change the dashboard.
+/// on scene, held) and the same prank exclusion, but independent of that
+/// tab's filters: filtering there must not change the dashboard.
 final dashboardMapReportsProvider =
     Provider.autoDispose<DashboardMapReports>((ref) {
-  final reports = ref.watch(reportProvider.select((s) => s.reports));
-
-  final live =
-      reports.where((r) => liveReportStatuses.contains(r.status)).toList();
+  final live = ref.watch(liveIncidentReportsProvider);
   final mappable = live.where(isMappableReport).toList();
 
   return DashboardMapReports(
