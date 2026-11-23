@@ -13,8 +13,8 @@
  * Strike rules (identical to the mobile app). There is ONE counter,
  * users/{uid}.prankStrikes; it goes up by 1 when a report is flagged and
  * down by 1 (never below 0) when a flag is removed:
- *   1 prank   -> warning only
- *   2 pranks  -> online reporting suspended for 7 days
+ *   1 prank   -> online reporting suspended for 3 days
+ *   2 pranks  -> online reporting suspended for 14 days
  *   3 pranks  -> online reporting suspended for 30 days
  *   4+ pranks -> online reporting banned
  *   The account itself is never deactivated: only reporting is blocked, the
@@ -44,10 +44,10 @@ const {getFirestore, FieldValue} = require("firebase-admin/firestore");
 
 const {AuditAction, AuditCategory} = require("./audit");
 
-// Strike n (1-based) -> days of suspended reporting. Strike 1 is a warning
-// only. BAN_AT strikes or more is a permanent reporting ban. Must match the
-// mobile app.
-const SUSPENSION_DAYS = [0, 7, 30];
+// Strike n (1-based) -> days of suspended reporting (strike 1 = 3 days,
+// 2 = 14 days, 3 = 30 days). BAN_AT strikes or more is a permanent reporting
+// ban. Must match the mobile app.
+const SUSPENSION_DAYS = [3, 14, 30];
 const BAN_AT = 4;
 const DAY_MS = 86400000;
 
@@ -64,9 +64,10 @@ const MOBILE_TRIGGER_OWNS_STRIKES = true;
 // read now, to unlock those accounts.
 const DEACTIVATION_REASON = "prank_reports";
 
-// Stored in users/{uid}.prankWarningMessage as a KEY so the mobile app can
-// render the warning in the user's language. This is account STATE only:
-// flagging a prank sends no push and writes no `notifications` document.
+// Stored in users/{uid}.prankWarningMessage as a KEY on the first strike so
+// the mobile app can render the notice in the user's language. This is
+// account STATE only: flagging a prank sends no push and writes no
+// `notifications` document.
 const WARNING_KEY = "prank_warning_strike_1";
 
 /**
@@ -306,7 +307,7 @@ exports.setReportPrankFlag = onCall(async (request) => {
       if (isPrank) {
         if (banned) outcome = "banned";
         else if (suspendedUntil !== null) outcome = "suspended";
-        else outcome = "warned";
+        else outcome = "warned"; // Not reachable while strike 1 suspends.
       } else {
         outcome = wasRestricted && !restricted ? "restored" : "unflagged";
       }

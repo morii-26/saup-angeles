@@ -139,7 +139,8 @@ abstract class ReportRepository {
 
   /// Flags ([isPrank] true) or un-flags a report as a prank through the
   /// `setReportPrankFlag` Cloud Function, which also applies the reporter's
-  /// strike (warning on the first, deactivation on the second) or restores
+  /// strike (3-day suspension on the first, 14 days on the second, 30 on the
+  /// third, a ban on the fourth) or restores
   /// them when a flag is removed. [reason] is kept in the audit log.
   ///
   /// Not a plain Firestore write on purpose: dispatchers can't write `users`,

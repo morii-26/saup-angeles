@@ -8,7 +8,7 @@ class PrankRestriction {
   /// 4+ pranks: banned until a Super Admin lifts it. Has no end date.
   final bool banned;
 
-  /// End of a 7 / 30 day suspension (`reportingSuspendedUntil`), or null.
+  /// End of a 3 / 14 / 30 day suspension (`reportingSuspendedUntil`), or null.
   final DateTime? suspendedUntil;
 
   /// Locked by the OLD "deactivate at 2 strikes" rule. Has no end date; it is

@@ -248,7 +248,7 @@ class CitizenUser {
   /// 4+ pranks: reporting banned until a Super Admin lifts it.
   final bool reportingBanned;
 
-  /// End of a 7 / 30 day reporting suspension (`reportingSuspendedUntil`), or
+  /// End of a 3 / 14 / 30 day reporting suspension (`reportingSuspendedUntil`), or
   /// null. Past, it no longer blocks anything, but nothing is written when it
   /// passes, so it is always read against the clock (see [prankLockedAt]).
   final DateTime? reportingSuspendedUntil;

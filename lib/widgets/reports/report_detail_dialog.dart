@@ -1431,7 +1431,7 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
         debugPrint('[PRANK] could not read the reporter: $e');
         preview =
             'Could not check this sender\'s earlier prank reports. A 1st '
-            'prank report gives a warning; a 2nd suspends reporting for 7 '
+            'prank report suspends reporting for 3 days; a 2nd for 14 '
             'days, a 3rd for 30 days, and a 4th bans it.';
       }
     }
@@ -1460,16 +1460,12 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
 
     final next = account.prankStrikes + 1;
 
-    if (next == 1) {
-      return 'This will be strike 1 for this sender: a warning only.';
-    }
-
     if (next >= 4) {
       return 'This will be strike $next for this sender: their online '
           'reporting will be banned until a Super Admin lifts it.';
     }
 
-    final days = next == 2 ? 7 : 30;
+    final days = switch (next) { 1 => 3, 2 => 14, _ => 30 };
 
     return 'This will be strike $next for this sender: their online '
         'reporting will be suspended for $days days.';
@@ -1478,12 +1474,12 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
   String _successMessage(PrankFlagResult result) {
     final base = switch (result.outcome) {
       PrankFlagOutcome.warned =>
-        'Flagged as prank. This is the reporter\'s 1st prank report: warning '
-            'only.',
+        'Flagged as prank. This is the reporter\'s 1st prank report, so '
+            'their online reporting is suspended for 3 days.',
       PrankFlagOutcome.suspended =>
         'Flagged as prank. This is prank report #${result.strikeCount}, so the '
             'reporter\'s online reporting is suspended for '
-            '${result.strikeCount == 2 ? 7 : 30} days. Their reports are '
+            '${switch (result.strikeCount) { 1 => 3, 2 => 14, _ => 30 }} days. Their reports are '
             'held out of Live Incidents and Reports while it lasts.',
       PrankFlagOutcome.banned =>
         'Flagged as prank. This is prank report #${result.strikeCount}, so the '

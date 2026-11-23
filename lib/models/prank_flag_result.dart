@@ -4,11 +4,12 @@ enum PrankFlagOutcome {
   /// report), so there was nobody to give a strike to.
   none,
 
-  /// First prank: a warning only.
+  /// No longer produced: the 1st prank now suspends reporting (3 days). Kept
+  /// so an older deployed function's answer still parses.
   warned,
 
-  /// 2nd prank (7 days) or 3rd prank (30 days): online reporting is
-  /// suspended until [PrankFlagResult.suspendedUntil].
+  /// 1st prank (3 days), 2nd prank (14 days) or 3rd prank (30 days): online
+  /// reporting is suspended until [PrankFlagResult.suspendedUntil].
   suspended,
 
   /// 4th (or later) prank: online reporting is banned.
