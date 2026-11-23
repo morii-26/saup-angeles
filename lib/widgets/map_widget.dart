@@ -61,9 +61,9 @@ class MapWidget extends ConsumerStatefulWidget {
   /// when a report dialog opens over it.
   final int modalBaseline;
 
-  /// Live Incidents maps: draws an "All Incidents" button that frames every
-  /// pin in [reports] together with the station marker. Off for maps that
-  /// show no incidents (the dashboard home card).
+  /// Draws an "All Incidents" button that frames every pin in [reports]
+  /// together with the station marker. Used by the Live Incidents maps and
+  /// the dashboard home card; off for maps that show no incidents.
   final bool showAllIncidentsButton;
 
   /// One-time opening view. When given, the camera flies to
