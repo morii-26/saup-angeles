@@ -338,7 +338,10 @@ class UserReviewDialog extends ConsumerWidget {
                       value: user.consentLastSentAtLabel!,
                     ),
                   for (final e in user.details.entries)
-                    DialogField(label: e.key, value: e.value),
+                    if (e.value.trim() != user.uid &&
+                        !RegExp(r'(^|\s)(uid|id)$', caseSensitive: false)
+                            .hasMatch(e.key.trim()))
+                      DialogField(label: e.key, value: e.value),
                 ],
               ),
             ),

@@ -26,6 +26,50 @@ service cloud.firestore {
           .data.get('mustChangePassword', false) != true;
     }
 
+    // NEW [sub-roles]: a Super Admin SUB-ROLE account is a superAdmins/{uid}
+    // document with role == 'superAdminSub' and a `privileges` list (keys in
+    // functions/admin_privileges.js and lib/models/admin/admin_privilege.dart).
+    // It gets exactly what its privileges name, and nothing the primary Super
+    // Admin alone may do (creating accounts, deleting reports, security
+    // settings, the shared clock). Like the primary, it has no data access
+    // until the emailed password is replaced (mustChangePassword).
+    //   isSuperAdmin()  the PRIMARY Super Admin only (unchanged)
+    //   isSubAdmin()    a sub-role account
+    //   isAnyAdmin()    either
+    //   adminCan(key)   the primary, or a sub-role account holding `key`
+    function adminDoc() {
+      return get(/databases/$(database)/documents/superAdmins/$(request.auth.uid)).data;
+    }
+
+    function isSubAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/superAdmins/$(request.auth.uid)) &&
+        adminDoc().get('role', '') == 'superAdminSub' &&
+        adminDoc().get('mustChangePassword', false) != true;
+    }
+
+    function isAnyAdmin() {
+      return isSuperAdmin() || isSubAdmin();
+    }
+
+    function adminCan(key) {
+      return isSuperAdmin()
+        || (isSubAdmin() && key in adminDoc().get('privileges', []));
+    }
+
+    // Citizen accounts are read by the three tabs that work on them.
+    function canReadCitizens() {
+      return adminCan('verify_users') || adminCan('guardian_consent')
+        || adminCan('prank_appeals');
+    }
+
+    // Reports (and their responses) are read by the tabs that show incidents;
+    // Prank Appeals shows the held reports.
+    function canReadReports() {
+      return adminCan('all_reports') || adminCan('global_map')
+        || adminCan('prank_appeals');
+    }
+
     // The one legitimate way an owner may touch verification fields:
     // a rejected user (who is still allowed to resubmit and is under the
     // attempt cap) flips their account back to pending, bumping the
@@ -523,8 +567,9 @@ service cloud.firestore {
     // contact changes, handover scheduled / cancelled / completed) are written
     // by Cloud Functions with the Admin SDK, so they need no client rule here.
     match /audit_logs/{id} {
-      // Only Super Admins read the trail. Nobody edits or deletes it.
-      allow read: if isSuperAdmin();
+      // Only Super Admins (and sub-role accounts holding audit_logs) read the
+      // trail. Nobody edits or deletes it.
+      allow read: if adminCan('audit_logs');
       allow update, delete: if false;
 
       // Clients may append entries about THEMSELVES only. Cloud Functions
@@ -561,15 +606,23 @@ service cloud.firestore {
           )
           || (
             request.resource.data.actorType == 'superAdmin'
-            && isSuperAdmin()
-            && request.resource.data.action in [
+            && isAnyAdmin()
+            && (
+              request.resource.data.action in [
                  'auth.super_admin_login', 'auth.super_admin_logout',
-                 'auth.session_revoked',
-                 'report.export_pdf',
-                 'user.consent_limit_reset',
-                 'system.clock_changed',
-                 // NEW (prank appeals): the Super Admin's "Lift lock".
-                 'user.prank_lock_lifted']
+                 'auth.session_revoked']
+              // The shared clock is the primary Super Admin's alone.
+              || (request.resource.data.action == 'system.clock_changed'
+                  && isSuperAdmin())
+              // Each of these needs the privilege behind the action.
+              || (request.resource.data.action == 'report.export_pdf'
+                  && adminCan('all_reports'))
+              || (request.resource.data.action == 'user.consent_limit_reset'
+                  && adminCan('guardian_consent'))
+              // NEW (prank appeals): the Super Admin's "Lift lock".
+              || (request.resource.data.action == 'user.prank_lock_lifted'
+                  && adminCan('prank_appeals'))
+            )
           )
           || (
             // Citizens and responders, from the mobile app. (The app sends
@@ -629,7 +682,9 @@ service cloud.firestore {
     }
 
     match /system/appClock {
-      allow read: if isSuperAdmin() || isDispatcher();
+      allow read: if isAnyAdmin() || isDispatcher();
+      // Sub-role accounts read the clock but cannot change it: it moves every
+      // dashboard and the Cloud Functions with it.
       allow create, update: if (isSuperAdmin() || isDispatcher())
         && validAppClock(request.resource.data);
       allow delete: if false;
@@ -652,7 +707,7 @@ service cloud.firestore {
     // only their own station's backups. The query must carry both filters
     // (scope == 'dispatcher' AND serviceID == their station) to be allowed.
     match /backups/{id} {
-      allow read: if isSuperAdmin()
+      allow read: if adminCan('backups')
         || (isDispatcher() && dispatcherServiceID() != ''
             && resource.data.get('scope', '') == 'dispatcher'
             && resource.data.get('serviceID', '') == dispatcherServiceID());
@@ -668,7 +723,7 @@ service cloud.firestore {
     // so a station that has not had its first backup or schedule change yet
     // (no document) can still load its settings instead of being refused.
     match /backup_status/{id} {
-      allow read: if isSuperAdmin()
+      allow read: if adminCan('backups')
         || (isDispatcher() && dispatcherServiceID() != ''
             && id == 'station-' + dispatcherServiceID());
       allow write: if false;
@@ -677,7 +732,8 @@ service cloud.firestore {
     // Notifications for Super Admins. Written ONLY by Cloud Functions
     // (Admin SDK bypasses rules), so no client can write or delete them.
     match /admin_notifications/{id} {
-      allow read: if isSuperAdmin();
+      // They announce accounts waiting for verification.
+      allow read: if adminCan('verify_users');
       allow write: if false;
     }
 
@@ -720,10 +776,10 @@ service cloud.firestore {
     // Stations: anyone signed in can read; only Super Admins change them.
     match /emergencyServices/{id} {
       allow read: if request.auth != null;
-      allow create: if isSuperAdmin()
+      allow create: if adminCan('stations_management')
         && id.matches('^[A-Z]{2,10}-[0-9]{2,3}$')
         && stationFieldsOk();
-      allow update: if isSuperAdmin() && stationChangesOk();
+      allow update: if adminCan('stations_management') && stationChangesOk();
       allow delete: if false;   // deactivate (isActive) instead
     }
 
@@ -756,7 +812,7 @@ service cloud.firestore {
       // account, including ID/selfie URLs and medical info). Now only the owner,
       // Super Admins and dispatchers. The mobile app only reads its own document.
       allow read: if request.auth != null
-        && (request.auth.uid == uid || isSuperAdmin() || isDispatcher());
+        && (request.auth.uid == uid || canReadCitizens() || isDispatcher());
 
       allow create: if request.auth != null && request.auth.uid == uid
         && !(request.resource.data.get('verificationStatus', 'pending')
@@ -794,7 +850,7 @@ service cloud.firestore {
                .hasAny(prankUserFields())
           && resource.data.get('deactivationReason', '') != 'prank_reports'
         ) || (
-          isSuperAdmin()
+          adminCan('verify_users')
           && request.resource.data.diff(resource.data)
                .affectedKeys().hasOnly(['verificationStatus', 'verifiedAt', 'verifiedBy',
                        'rejectionReason', 'rejectedAt', 'rejectedBy',
@@ -809,7 +865,7 @@ service cloud.firestore {
         ) || (
           // Guardian Consent screen: a Super Admin resets a minor's consent email
           // counter. Nothing else may change, and only from the limit (5) to 0.
-          isSuperAdmin()
+          adminCan('guardian_consent')
           && request.resource.data.diff(resource.data)
                .affectedKeys().hasOnly(['consentSendCount'])
           && request.resource.data.consentSendCount == 0
@@ -827,7 +883,7 @@ service cloud.firestore {
           // setReportPrankFlag function counts only flags made AFTER that
           // moment, so earlier flags stay on record but cannot re-lock the
           // account the instant it is unlocked.
-          isSuperAdmin()
+          adminCan('prank_appeals')
           && (
             resource.data.get('deactivationReason', '') == 'prank_reports'
             || resource.data.get('reportingBanned', false) == true
@@ -856,7 +912,8 @@ service cloud.firestore {
 
       // new: consent records are readable by the owner or a Super Admin, never writable
       match /consents/{id} {
-        allow read: if request.auth != null && (request.auth.uid == uid || isSuperAdmin());
+        allow read: if request.auth != null
+          && (request.auth.uid == uid || adminCan('guardian_consent'));
         allow write: if false;
       }
 
@@ -865,7 +922,8 @@ service cloud.firestore {
       // Admins and dispatchers; nobody, the owner included, can write or delete
       // one. Must come before the generic {sub} rule below.
       match /verifiedSnapshots/{id} {
-        allow read: if request.auth != null && (isSuperAdmin() || isDispatcher());
+        allow read: if request.auth != null
+          && (adminCan('verify_users') || isDispatcher());
         allow write: if false;
       }
 
@@ -874,9 +932,9 @@ service cloud.firestore {
       // Reads: the owner, Super Admins, dispatchers. Writes: the owner and Super Admins.
       match /{sub}/{subdoc=**} {
         allow read: if request.auth != null && sub != 'consents' && sub != 'verifiedSnapshots'
-          && (request.auth.uid == uid || isSuperAdmin() || isDispatcher());
+          && (request.auth.uid == uid || canReadCitizens() || isDispatcher());
         allow write: if request.auth != null && sub != 'consents' && sub != 'verifiedSnapshots'
-          && (request.auth.uid == uid || isSuperAdmin());
+          && (request.auth.uid == uid || canReadCitizens());
       }
     }
 
@@ -903,7 +961,7 @@ service cloud.firestore {
       allow read: if request.auth != null && (
            request.auth.uid == resource.data.get('userID', '')
         || (isResponder() && myResponseExists(reportId))              // [responses] was: assignedTo; [teams] + participantIDs
-        || isSuperAdmin()
+        || canReadReports()
         || (isDispatcher() && dispatcherServiceID() != ''
             && resource.data.get('serviceID', '') == dispatcherServiceID())
         || (isDispatcher() && dispatcherHasResponse(reportId))        // [responses] secondary stations
@@ -939,7 +997,7 @@ service cloud.firestore {
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['userID', 'reportedForSelf'])
         // only a Super Admin may re-route (needed for "unrouted" reports)
-        && (isSuperAdmin()
+        && (adminCan('all_reports')
             || !request.resource.data.diff(resource.data).affectedKeys()
                  .hasAny(['serviceID', 'serviceDistanceMeters', 'routingStatus', 'routedAt']))
         // [responses] status and per-service fields are written on `responses`
@@ -984,7 +1042,7 @@ service cloud.firestore {
       // yet (the ID is random); once it does, the clauses below decide, and a
       // dispatcher still reads only their own station's responses.
       allow read: if request.auth != null && (
-           (resource == null && (isDispatcher() || isSuperAdmin()))
+           (resource == null && (isDispatcher() || canReadReports()))
         || request.auth.uid == resource.data.get('userID', '')
         || resource.data.get('assignedTo', '') == request.auth.uid
         // [vehicle co-dispatch] a crew member sent with the primary. Provable
@@ -994,7 +1052,7 @@ service cloud.firestore {
         // where('participantIDs', arrayContains: uid) query the app uses for a
         // responder's active case and history.
         || request.auth.uid in resource.data.get('participantIDs', [])
-        || isSuperAdmin()
+        || canReadReports()
         || (isDispatcher() && dispatcherServiceID() != ''
             && resource.data.get('serviceID', '') == dispatcherServiceID())
       );
@@ -1071,7 +1129,7 @@ service cloud.firestore {
         )
         // Super Admin: the same, plus re-routing an "unrouted" response.
         || (
-          isSuperAdmin()
+          adminCan('all_reports')
           && request.resource.data.diff(resource.data)
                .affectedKeys().hasOnly(['assignedTo', 'assignedResponderName',
                          'assignedPartnerID', 'assignedPartnerName',
@@ -1096,9 +1154,10 @@ service cloud.firestore {
     // adjusts the strike and writes the audit entry + notification.
     match /prank_disputes/{reportId} {
       allow read: if request.auth != null
-        && (isSuperAdmin() || request.auth.uid == resource.data.get('userID', ''));
+        && (adminCan('prank_appeals')
+            || request.auth.uid == resource.data.get('userID', ''));
       allow create, delete: if false;
-      allow update: if isSuperAdmin()
+      allow update: if adminCan('prank_appeals')
         && resource.data.get('status', '') == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['status', 'reviewedBy', 'reviewedAt', 'reviewNote'])
@@ -1113,7 +1172,7 @@ service cloud.firestore {
     // NEW [duplicates]: written by the mobile nameDobCheck function. A
     // possible-duplicate hint for the Super Admin reviewer; never client-written.
     match /duplicateFlags/{uid} {
-      allow read: if isSuperAdmin();
+      allow read: if adminCan('verify_users');
       allow write: if false;
     }
 

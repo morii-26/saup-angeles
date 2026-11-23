@@ -367,6 +367,11 @@ class CitizenUser {
     'languagecode',
     'idnumberhash',
     'medicalsharingconsent',
+    // The user's own ID is internal; the reviewer identifies people by name.
+    'uid',
+    'userid',
+    'user_id',
+    'id',
   };
 
   static final _medicalKey = RegExp(
@@ -374,8 +379,16 @@ class CitizenUser {
     caseSensitive: false,
   );
 
+  // Any key that is just an ID (id, uid, userID, user_id, reporterId ...).
+  static final _idKey = RegExp(
+    r'^(user|reporter|citizen|account)?[\s_\-]*(uid|id)$',
+    caseSensitive: false,
+  );
+
   static bool _isHiddenKey(String key) =>
-      _hiddenKeys.contains(key.toLowerCase()) || _medicalKey.hasMatch(key);
+      _hiddenKeys.contains(key.toLowerCase()) ||
+      _idKey.hasMatch(key.trim()) ||
+      _medicalKey.hasMatch(key);
 
   static final _fileLike = RegExp(
     r'^[\w\-./ %]+\.(png|jpe?g|webp|gif|heic|pdf)$',
@@ -418,6 +431,10 @@ class CitizenUser {
 
     for (final entry in map.entries) {
       final key = entry.key;
+
+      if (entry.value is String && (entry.value as String).trim() == id) {
+        continue;
+      }
 
       if (_shownKeys.contains(key) ||
           _skipKey.hasMatch(key) ||
