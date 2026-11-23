@@ -340,7 +340,8 @@ class UserReviewDialog extends ConsumerWidget {
                   for (final e in user.details.entries)
                     if (e.value.trim() != user.uid &&
                         !RegExp(r'(^|\s)(uid|id)$', caseSensitive: false)
-                            .hasMatch(e.key.trim()))
+                            .hasMatch(e.key.trim()) &&
+                        !_isHiddenPrankAuditLabel(e.key))
                       DialogField(label: e.key, value: e.value),
                 ],
               ),
@@ -350,6 +351,18 @@ class UserReviewDialog extends ConsumerWidget {
     );
   }
 }
+
+/// Prank moderation audit fields that are not shown in the review dialog.
+/// Compared by normalized label (letters only, lower case), because the
+/// generic details list holds prettified keys such as "Prank Warning At".
+const _hiddenPrankAuditLabels = {
+  'prankwarningat',
+  'prankwarningmessage',
+  'prankstrikeresetat',
+};
+
+bool _isHiddenPrankAuditLabel(String label) => _hiddenPrankAuditLabels
+    .contains(label.toLowerCase().replaceAll(RegExp(r'[^a-z]'), ''));
 
 /// "Active" / "Not Active" pill for the account status. Green when the
 /// account can be used, red when it is deactivated.

@@ -34,3 +34,21 @@ String updatedAgoLabel(DateTime time, DateTime now) {
 
   return 'Updated ${unit(diff.inDays ~/ 365, 'year')} ago';
 }
+
+/// "just now", "1 minute ago", "3 hours ago", "2 days ago", "1 month ago",
+/// "2 years ago": [updatedAgoLabel] without the "Updated" prefix, for fields
+/// that are not updates (a warning issued, a counter reset). A time slightly
+/// in the future reads as "just now" instead of a negative number.
+String agoLabel(DateTime time, DateTime now) {
+  final diff = now.difference(time);
+
+  String unit(int n, String word) => '$n $word${n == 1 ? '' : 's'}';
+
+  if (diff.inSeconds < 60) return 'just now';
+  if (diff.inMinutes < 60) return '${unit(diff.inMinutes, 'minute')} ago';
+  if (diff.inHours < 24) return '${unit(diff.inHours, 'hour')} ago';
+  if (diff.inDays < 30) return '${unit(diff.inDays, 'day')} ago';
+  if (diff.inDays < 365) return '${unit(diff.inDays ~/ 30, 'month')} ago';
+
+  return '${unit(diff.inDays ~/ 365, 'year')} ago';
+}

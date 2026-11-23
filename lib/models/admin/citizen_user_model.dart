@@ -344,6 +344,15 @@ class CitizenUser {
     'phone', 'phoneNumber', 'contactNumber', 'photoURL', 'photoUrl',
   };
 
+  // Prank moderation audit fields. They stay in Firestore (written by the
+  // setReportPrankFlag Cloud Function and the Prank Appeals lift-lock) but are
+  // not shown in the User Review Dialog's generic "Profile Details" list.
+  static const _prankAuditKeys = {
+    'prankWarningAt',
+    'prankWarningMessage',
+    'prankStrikeResetAt',
+  };
+
   // Never treated as documents or details.
   static final _skipKey = RegExp(
     r'(avatar|profilepic|profilephoto|fcm|token|password)',
@@ -437,6 +446,7 @@ class CitizenUser {
       }
 
       if (_shownKeys.contains(key) ||
+          _prankAuditKeys.contains(key) ||
           _skipKey.hasMatch(key) ||
           _isHiddenKey(key)) {
         continue;

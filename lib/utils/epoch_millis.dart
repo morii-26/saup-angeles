@@ -69,6 +69,8 @@ const int kEpochSecondsCutoff = 100000000000;
 ///  * [Timestamp] / [DateTime]           legacy documents
 ///  * numeric String ("1760431200000")   imports
 ///  * ISO-8601 String ("1999-05-04")     hand-edited documents
+///  * Map {seconds|_seconds, nanoseconds|_nanoseconds}
+///                                       a Timestamp that went through JSON
 ///
 /// [allowNegative] keeps dates before 1970 (needed for `birthDate`).
 /// [secondsBelow]: when set, magnitudes below it are treated as epoch seconds
@@ -83,6 +85,21 @@ DateTime? parseEpochDateTime(
 
   if (raw is DateTime) return raw.toLocal();
   if (raw is Timestamp) return raw.toDate();
+
+  if (raw is Map) {
+    final seconds = raw['seconds'] ?? raw['_seconds'];
+    final nanos = raw['nanoseconds'] ?? raw['_nanoseconds'];
+
+    if (seconds is! num || !seconds.isFinite) return null;
+
+    final ms = seconds.toInt() * 1000 +
+        (nanos is num && nanos.isFinite ? nanos.toInt() ~/ 1000000 : 0);
+
+    if (ms < 0 && !allowNegative) return null;
+    if (ms.abs() > _maxEpochMillis) return null;
+
+    return DateTime.fromMillisecondsSinceEpoch(ms);
+  }
 
   int? ms;
 
