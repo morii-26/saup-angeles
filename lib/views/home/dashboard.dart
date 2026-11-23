@@ -8,6 +8,7 @@ import '/utils/dashboard_tabs.dart';
 import '/providers/auth_provider.dart';
 import '/providers/dashboard_navigation_provider.dart';
 import '/providers/dashboard_home_providers.dart';
+import '/providers/prank_cases_provider.dart';
 import '/widgets/common/dashboard_shell.dart' show DashboardNavItem;
 import '/widgets/common/glass_dashboard_shell.dart';
 import '/widgets/common/notification_bell.dart';
@@ -23,6 +24,7 @@ import 'dashboard/live_incidents_view.dart';
 import 'dashboard/dispatch_view.dart';
 import 'dashboard/schedule_view.dart';
 import 'dashboard/reports_view.dart';
+import 'dashboard/pranks_view.dart';
 import '../backup/backup_restore_view.dart';
 import 'dashboard/profile_view.dart';
 
@@ -65,6 +67,12 @@ class DashboardPage extends ConsumerWidget {
       pageSubtitle: 'Incident history',
     ),
     DashboardNavItem(
+      icon: Icons.flag_outlined,
+      label: 'Pranks',
+      pageTitle: 'Prank Reports',
+      pageSubtitle: 'Flagged reports and their senders\' other pending reports',
+    ),
+    DashboardNavItem(
       icon: Icons.settings_backup_restore,
       label: 'Backup & Restore',
       pageTitle: 'Backup & Restore',
@@ -86,6 +94,8 @@ class DashboardPage extends ConsumerWidget {
       activeReportsSummaryProvider.select((s) => s.active),
     );
 
+    final prankCount = ref.watch(prankFlaggedCountProvider);
+
     return GlassDashboardShell(
       items: _items,
       // Sidebar and top bar take the dispatcher's department shade.
@@ -97,7 +107,10 @@ class DashboardPage extends ConsumerWidget {
         DashboardTabs.reports: 'Administration',
       },
       // Open (unresolved) reports on the Live Incidents entry.
-      badgeCounts: {DashboardTabs.liveIncidents: activeReports},
+      badgeCounts: {
+        DashboardTabs.liveIncidents: activeReports,
+        DashboardTabs.pranks: prankCount,
+      },
       onSelect: (i) => ref.read(dashboardNavigationProvider.notifier).select(i),
       // Top right of the header: the notification bell, then the profile chip.
       headerTrailing: user == null
@@ -131,6 +144,7 @@ class DashboardPage extends ConsumerWidget {
         DashboardTabs.responders => const DispatchView(),
         DashboardTabs.schedule => const ScheduleView(),
         DashboardTabs.reports => const ReportsView(),
+        DashboardTabs.pranks => const PranksView(),
         DashboardTabs.backup => BackupRestoreView(
             audience: BackupAudience.dispatcher(user?.serviceID ?? ''),
           ),

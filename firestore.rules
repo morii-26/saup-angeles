@@ -1155,7 +1155,9 @@ service cloud.firestore {
     match /prank_disputes/{reportId} {
       allow read: if request.auth != null
         && (adminCan('prank_appeals')
-            || request.auth.uid == resource.data.get('userID', ''));
+            || request.auth.uid == resource.data.get('userID', '')
+            // [Pranks tab] the dispatcher of a station that holds the report.
+            || (isDispatcher() && dispatcherHasResponse(reportId)));
       allow create, delete: if false;
       allow update: if adminCan('prank_appeals')
         && resource.data.get('status', '') == 'pending'
@@ -1167,6 +1169,24 @@ service cloud.firestore {
         && (request.resource.data.get('reviewNote', null) == null
             || (request.resource.data.reviewNote is string
                 && request.resource.data.reviewNote.size() <= 500));
+
+      // [Pranks tab] A dispatcher of a station that holds the report decides
+      // it while pending. Unlike the Super Admin path, a note is required and
+      // reviewedBy is the dispatcher's name (reviewedByUid keeps their uid).
+      allow update: if isDispatcher() && dispatcherHasResponse(reportId)
+        && resource.data.get('status', '') == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'reviewedBy', 'reviewedByUid', 'reviewedAt',
+                       'reviewNote'])
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.reviewedByUid == request.auth.uid
+        && request.resource.data.reviewedBy is string
+        && request.resource.data.reviewedBy.size() > 0
+        && request.resource.data.reviewedBy.size() <= 120
+        && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewNote is string
+        && request.resource.data.reviewNote.size() > 0
+        && request.resource.data.reviewNote.size() <= 500;
     }
 
     // NEW [duplicates]: written by the mobile nameDobCheck function. A

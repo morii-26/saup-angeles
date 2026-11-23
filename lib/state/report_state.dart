@@ -9,9 +9,11 @@ class ReportState {
   /// What the dispatcher tables show.
   final List<ReportModel> reports;
 
-  /// Reports held back because their sender's reporting is suspended or
-  /// banned for prank reports. They keep their status; the Super Admin sees
-  /// them under Prank Appeals and they return when the restriction ends.
+  /// Reports held out of Live Incidents / Reports: the prank-flagged ones and
+  /// their senders' pending reports (also pending reports of a sender whose
+  /// reporting is suspended or banned). They keep their status; the Pranks tab
+  /// lists them and they return when the flag is removed or the restriction
+  /// ends.
   final List<ReportModel> heldReports;
   final Map<String, ReportersModel> reporters;
   final bool isLoading;

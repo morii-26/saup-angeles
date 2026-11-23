@@ -7,6 +7,7 @@ abstract final class DashboardTabs {
   static const responders = 2;
   static const schedule = 3;
   static const reports = 4;
-  static const backup = 5;
-  static const profile = 6;
+  static const pranks = 5;
+  static const backup = 6;
+  static const profile = 7;
 }

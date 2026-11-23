@@ -18,6 +18,7 @@ import '/providers/auth_provider.dart';
 import '/repositories/report_repository.dart';
 import '/services/clock/app_clock.dart';
 import '/state/report_state.dart';
+import '/utils/prank_cases.dart';
 
 // Nullable now — no longer throws when there's no signed-in dispatcher.
 // A thrown exception here used to permanently poison ReportViewModel.build(),
@@ -112,17 +113,19 @@ class ReportViewModel extends Notifier<ReportState> {
   }
 
   /// Rebuilds `reports` / `heldReports` from [_allReports]. A held report is
-  /// only hidden from the dispatcher tables: its status and responses are not
-  /// changed, so it is exactly as it was when the restriction ends.
+  /// only hidden from the Live Incidents / Reports tables (it shows in the
+  /// Pranks tab): its status and responses are not changed, so it is exactly
+  /// as it was when the flag is removed or the restriction ends. Held are the
+  /// flagged reports and the pending reports of their senders, see
+  /// partitionPrankHeldReports.
   /// [loaded] marks a fresh delivery from Firestore (clears loading / error).
   void _applyHold({bool loaded = false}) {
     final nowMs = AppClock.realNow().millisecondsSinceEpoch;
     _justHeld.removeWhere((_, until) => until <= nowMs);
 
-    final split = partitionHeldReports<ReportModel>(
+    final split = partitionPrankHeldReports(
       _allReports,
       {...ref.read(restrictedReporterIdsProvider), ..._justHeld.keys},
-      userIdOf: (r) => r.userID,
     );
 
     state = state.copyWith(

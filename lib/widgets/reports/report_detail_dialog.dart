@@ -26,6 +26,7 @@ import '/utils/report_priority_style.dart';
 import '/utils/title_case.dart';
 import '/viewmodels/reports_viewmodel.dart';
 import 'dispatch_note_composer.dart';
+import 'prank_dispute_dialog.dart';
 import 'export_report_pdf_button.dart';
 import 'report_media_section.dart';
 import 'forward_report_dialog.dart';
@@ -230,10 +231,10 @@ class ReportDetailDialog extends ConsumerWidget {
             ),
           ],
           child: const Text(
-            'The sender\'s online reporting is suspended for prank reports, so '
-            'this report is held out of the active tables and sent to the '
-            'Super Admin\'s Prank Appeal tab. It comes back by itself when the '
-            'suspension ends or is lifted.',
+            'This report is flagged as a prank, or is a pending report from a '
+            'sender with a prank-flagged report, so it is held out of Live '
+            'Incidents and Reports. Open the Pranks tab to review it. It comes '
+            'back when the flag is removed or the dispute is approved.',
             softWrap: true,
             style: TextStyle(fontSize: 14.5, height: 1.5),
           ),
@@ -1616,6 +1617,13 @@ class _PrankFlagBarState extends ConsumerState<_PrankFlagBar> {
             const Text(
               'Not a real emergency? You can flag it as a prank.',
               style: TextStyle(fontSize: 12, color: AppColors.text2),
+            ),
+          if (isPrank)
+            FilledButton.icon(
+              onPressed: () => showPrankDisputeDialog(context, widget.report),
+              style: FilledButton.styleFrom(backgroundColor: accent),
+              icon: const Icon(Icons.gavel_outlined, size: 16),
+              label: const Text('View Dispute'),
             ),
           if (widget.editable)
             OutlinedButton.icon(
