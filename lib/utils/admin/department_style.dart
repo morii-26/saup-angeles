@@ -4,9 +4,13 @@ import '/enum/emergency_type.dart';
 
 /// Label, colour and icon per department. Shared by every Super Admin screen
 /// (and later the global map pins) so a department looks the same everywhere.
+///
+/// [label] is DISPLAY text only. The stored key stays `medical` (enum name,
+/// `emergencyServices.type`, `responses/{reportID}_medical`), so renaming the
+/// label never touches Firestore data. Never write [label] to Firestore.
 extension DepartmentStyle on EmergencyType {
   String get label => switch (this) {
-        EmergencyType.medical => 'Medical',
+        EmergencyType.medical => 'Medical & Rescue',
         EmergencyType.police => 'Police',
         EmergencyType.fire => 'Fire',
       };

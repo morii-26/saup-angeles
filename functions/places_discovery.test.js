@@ -198,21 +198,81 @@ test("buildCandidates filters closed, outside and unrecognised", () => {
   assert.equal(candidates[0].addressMentionsAngeles, true);
 });
 
-test("station IDs are allocated per prefix and fit the pattern", () => {
-  const used = new Set(["BFP-01", "BFP-03", "ACPO-04"]);
+test("department prefixes are ACMS / ACPO / ACFS", () => {
+  assert.deepEqual({...logic.STATION_ID_PREFIX},
+      {medical: "ACMS", police: "ACPO", fire: "ACFS"});
+});
 
-  assert.equal(logic.allocateStationId("fire", used), "BFP-04");
+test("station IDs are allocated per prefix and fit the pattern", () => {
+  // Older manual IDs (BFP-01, MED-02) do not count toward the new prefixes.
+  const used = new Set(["BFP-01", "MED-02", "ACFS-01", "ACFS-03", "ACPO-04"]);
+
+  assert.equal(logic.allocateStationId("fire", used), "ACFS-04");
   assert.equal(logic.allocateStationId("police", used), "ACPO-05");
-  assert.equal(logic.allocateStationId("medical", used), "MED-01");
+  assert.equal(logic.allocateStationId("medical", used), "ACMS-01");
 
   for (const t of logic.STATION_TYPES) {
     assert.match(logic.allocateStationId(t, new Set()),
         logic.STATION_ID_PATTERN);
   }
 
-  const full = new Set(["BFP-999"]);
+  const full = new Set(["ACFS-999"]);
 
   assert.equal(logic.allocateStationId("fire", full), null);
+});
+
+test("the sequence floor stops deleted or renamed IDs being reused", () => {
+  // ACMS-05 once existed but is gone; ACMS-02 is the highest left.
+  const used = new Set(["ACMS-01", "ACMS-02"]);
+
+  assert.equal(logic.allocateStationId("medical", used, 5), "ACMS-06");
+  assert.equal(logic.allocateStationId("medical", used, 0), "ACMS-03");
+  // A floor below what exists changes nothing.
+  assert.equal(logic.allocateStationId("medical", used, 1), "ACMS-03");
+  // Bad floors are ignored.
+  assert.equal(logic.allocateStationId("medical", used, NaN), "ACMS-03");
+  assert.equal(logic.allocateStationId("medical", used, -4), "ACMS-03");
+});
+
+test("sequenceNumber and bumpSequence read only the matching prefix", () => {
+  assert.equal(logic.sequenceNumber("ACMS", "ACMS-07"), 7);
+  assert.equal(logic.sequenceNumber("ACMS", "ACMS-007"), 7);
+  assert.equal(logic.sequenceNumber("ACMS", "ACPO-07"), 0);
+  assert.equal(logic.sequenceNumber("ACMS", "XACMS-07"), 0);
+  assert.equal(logic.sequenceNumber("ACMS", undefined), 0);
+
+  const next = logic.bumpSequence({ACMS: 9, ACPO: 2},
+      ["ACMS-04", "ACPO-11", "ACFS-03", "BFP-40"]);
+
+  assert.deepEqual(next, {ACMS: 9, ACPO: 11, ACFS: 3});
+});
+
+test("validateStationIdChange cleans and checks the new ID", () => {
+  const ok = logic.validateStationIdChange(" acms-01 ", "acms-12");
+
+  assert.deepEqual(ok, {ok: true, oldId: "ACMS-01", newId: "ACMS-12",
+    message: ""});
+
+  for (const bad of ["", "   ", "ACMS", "ACMS-1", "A-01", "ACMS-1000",
+    "ACMS_01", "ACMS 01", null, undefined, 12]) {
+    assert.equal(logic.validateStationIdChange("ACMS-01", bad).ok, false,
+        `should reject ${JSON.stringify(bad)}`);
+  }
+
+  assert.equal(logic.validateStationIdChange("ACMS-01", "acms-01").ok, false);
+  assert.equal(logic.validateStationIdChange("", "ACMS-02").ok, false);
+});
+
+test("an ID change is blocked by every place that stores the ID", () => {
+  const refs = logic.STATION_REFERENCES.map(([c, f]) => `${c}.${f}`);
+
+  for (const expected of ["dispatcher.serviceID", "dispatcher.assignedAgencyID",
+    "responders.serviceID", "teams.serviceID", "shifts.serviceID",
+    "shiftExceptions.serviceID", "reports.serviceID", "responses.serviceID"]) {
+    assert.ok(refs.includes(expected), `missing ${expected}`);
+  }
+
+  assert.equal(logic.DISCOVERED_SOURCE, "google_places");
 });
 
 test("validateImportItem enforces the rules the app enforces", () => {

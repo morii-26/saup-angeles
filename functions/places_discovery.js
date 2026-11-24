@@ -21,6 +21,12 @@ const {getFirestore, FieldValue, GeoPoint, Timestamp} =
   require("firebase-admin/firestore");
 
 const {adminHasPrivilege} = require("./admin_privileges");
+const {
+  AuditAction,
+  AuditCategory,
+  resolveActor,
+  resolveAuthType,
+} = require("./audit");
 const {discoverPlaces} = require("./places_client");
 const logic = require("./places_discovery_logic");
 
@@ -28,6 +34,11 @@ const GOOGLE_PLACES_API_KEY = defineSecret("GOOGLE_PLACES_API_KEY");
 
 const PRIVILEGE = "stations_management";
 const COOLDOWN_MS = 45 * 1000;
+
+// counters/stationIdSequence = {ACMS: 7, ACPO: 12, ACFS: 4}: the highest
+// number ever handed out per prefix. Server-only (counters/* is closed in
+// firestore.rules).
+const SEQUENCE_DOC = "stationIdSequence";
 
 /**
  * Only a Super Admin who may manage stations can call these (same test as
@@ -219,8 +230,15 @@ exports.importDiscoveredStations = onCall(
         // Re-read inside the transaction: the preview may be minutes old and
         // another admin may have imported the same place since.
         const snapshot = await tx.get(db.collection("emergencyServices"));
+        const seqRef = db.collection("counters").doc(SEQUENCE_DOC);
+        const seqSnapshot = await tx.get(seqRef);
         const docs = new Map(snapshot.docs.map((d) => [d.id, d.data()]));
         const used = new Set([...docs.keys()].map((id) => id.toUpperCase()));
+        // Never go back below a number that was handed out before, even if
+        // that station was deleted or its ID was changed since.
+        let sequence = logic.bumpSequence(
+            seqSnapshot.exists ? seqSnapshot.data() : {}, used,
+        );
         const byPlaceId = new Map();
 
         for (const [id, data] of docs) {
@@ -246,8 +264,11 @@ exports.importDiscoveredStations = onCall(
               continue;
             }
 
+            const prefix = logic.STATION_ID_PREFIX[item.type];
             const stationId = item.stationId ||
-              logic.allocateStationId(item.type, used);
+              logic.allocateStationId(
+                  item.type, used, Number(sequence[prefix]) || 0,
+              );
 
             if (!stationId) {
               txOutcomes.push(outcomeRow({
@@ -268,6 +289,7 @@ exports.importDiscoveredStations = onCall(
             }
 
             used.add(stationId);
+            sequence = logic.bumpSequence(sequence, [stationId]);
             byPlaceId.set(item.placeId, stationId);
             writes.push({
               kind: "create",
@@ -280,7 +302,7 @@ exports.importDiscoveredStations = onCall(
                 isActive: isActive,
                 location: new GeoPoint(item.latitude, item.longitude),
                 placeId: item.placeId,
-                source: "google_places",
+                source: logic.DISCOVERED_SOURCE,
                 googlePlace: {
                   ...logic.googlePlaceFields(item),
                   lastSyncedAt: FieldValue.serverTimestamp(),
@@ -369,10 +391,159 @@ exports.importDiscoveredStations = onCall(
           else tx.update(w.ref, w.data);
         }
 
+        if (writes.some((w) => w.kind === "create")) {
+          tx.set(seqRef, sequence, {merge: true});
+        }
+
         outcomes.push(...txOutcomes);
       });
 
       return {batchId, outcomes};
+    },
+);
+
+/**
+ * Changes the Station ID (the document ID) of a station that was added with
+ * Discover Stations.
+ *
+ * A Station ID is copied into dispatcher accounts, responders, teams,
+ * shifts, reports and responses, and one response document is even named
+ * after it, so it can only change while NOTHING points at it. The station
+ * must also be inactive, so no new report can be routed to it while the
+ * document is being moved. Both rules are checked inside one transaction.
+ *
+ * The station is moved by creating the new document and deleting the old
+ * one (the Admin SDK bypasses the "no client deletes" rule). The old ID is
+ * kept in `previousStationIds` and is never handed out again by the
+ * allocator. The change is logged in `audit_logs` (emergency_service.
+ * id_changed) in the same transaction.
+ */
+exports.changeDiscoveredStationId = onCall(
+    {timeoutSeconds: 60},
+    async (request) => {
+      const db = getFirestore();
+      const uid = await requireStationsAdmin(request, db);
+      const data = request.data || {};
+      const checked = logic.validateStationIdChange(data.oldId, data.newId);
+
+      if (!checked.ok) {
+        throw new HttpsError("invalid-argument", checked.message);
+      }
+
+      const {oldId, newId} = checked;
+      const stations = db.collection("emergencyServices");
+      const oldRef = stations.doc(oldId);
+      const newRef = stations.doc(newId);
+      const seqRef = db.collection("counters").doc(SEQUENCE_DOC);
+      const auditRef = db.collection("audit_logs").doc();
+
+      // Who did it, looked up before the transaction (the audit entry is
+      // written INSIDE it, so a station can never be renamed without a log).
+      const [actor, authType] = await Promise.all([
+        resolveActor(uid, db),
+        resolveAuthType(uid),
+      ]);
+
+      await db.runTransaction(async (tx) => {
+        const oldSnapshot = await tx.get(oldRef);
+
+        if (!oldSnapshot.exists) {
+          throw new HttpsError(
+              "not-found", `Station ${oldId} no longer exists.`,
+          );
+        }
+
+        const old = oldSnapshot.data();
+
+        if (old.source !== logic.DISCOVERED_SOURCE) {
+          throw new HttpsError(
+              "failed-precondition",
+              "Only stations added with Discover Stations can have their " +
+              "Station ID changed.",
+          );
+        }
+
+        if (old.isActive !== false) {
+          throw new HttpsError(
+              "failed-precondition",
+              "Deactivate the station before changing its Station ID, so no " +
+              "new report is routed to it meanwhile.",
+          );
+        }
+
+        // Case-insensitive: ACMS-04 and acms-04 must never coexist.
+        const all = await tx.get(stations);
+        const clash = all.docs.find(
+            (d) => d.id !== oldId && d.id.toUpperCase() === newId,
+        );
+
+        if (clash) {
+          throw new HttpsError(
+              "already-exists",
+              `Station ID ${newId} is already used by another station.`,
+          );
+        }
+
+        const hits = await Promise.all(
+            logic.STATION_REFERENCES.map(async ([collection, field]) => {
+              const found = await tx.get(
+                  db.collection(collection).where(field, "==", oldId).limit(1),
+              );
+
+              return found.empty ? null : `${collection}.${field}`;
+            }),
+        );
+        const blockers = [...new Set(hits.filter(Boolean))];
+
+        if (blockers.length > 0) {
+          throw new HttpsError(
+              "failed-precondition",
+              `${oldId} is already in use (${blockers.join(", ")}), so its ` +
+              "Station ID can no longer be changed. Create a new station " +
+              "instead.",
+          );
+        }
+
+        const seqSnapshot = await tx.get(seqRef);
+        const sequence = logic.bumpSequence(
+            seqSnapshot.exists ? seqSnapshot.data() : {}, [oldId, newId],
+        );
+
+        tx.create(newRef, {
+          ...old,
+          previousStationIds: [...(old.previousStationIds || []), oldId],
+          // The audit trigger skips documents created by a rename.
+          idChangedFrom: oldId,
+          idChangedBy: uid,
+          idChangedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        tx.delete(oldRef);
+        tx.set(seqRef, sequence, {merge: true});
+        tx.create(auditRef, {
+          eventId: auditRef.id,
+          action: AuditAction.EMERGENCY_SERVICE_ID_CHANGED,
+          category: AuditCategory.EMERGENCY_SERVICE,
+          actorId: uid,
+          actorType: actor.actorType,
+          authType: authType,
+          source: "server",
+          targetId: newId,
+          targetType: "emergency_service",
+          metadata: {
+            actorName: actor.name,
+            oldId: oldId,
+            newId: newId,
+            name: typeof old.name === "string" ? old.name : "",
+            serviceType: typeof old.type === "string" ? old.type : "",
+          },
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      });
+
+      console.log("Station ID changed", {from: oldId, to: newId, by: uid});
+
+      return {oldId, newId};
     },
 );
 

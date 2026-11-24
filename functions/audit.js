@@ -56,6 +56,10 @@ const AuditAction = Object.freeze({
   // Super Admin
   USER_VERIFIED: "user.verified",
   EMERGENCY_SERVICE_CREATED: "emergency_service.created",
+  // A Discover-added station got a new Station ID (places_discovery.js).
+  // category: emergency_service. targetId: the NEW ID. metadata: actorName,
+  // oldId, newId, name, serviceType.
+  EMERGENCY_SERVICE_ID_CHANGED: "emergency_service.id_changed",
   DISPATCHER_DELETED: "dispatcher.deleted",
   USER_DEACTIVATED: "user.deactivated",
   USER_REACTIVATED: "user.reactivated",

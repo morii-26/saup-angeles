@@ -79,7 +79,7 @@ class SuperAdminDashboardPage extends ConsumerWidget {
       icon: Icons.description_outlined,
       label: 'All Reports',
       pageTitle: 'All Reports',
-      pageSubtitle: 'Reports across Police, Fire and Medical',
+      pageSubtitle: 'Reports across Police, Fire and Medical & Rescue',
     ),
     DashboardNavItem(
       icon: Icons.map_outlined,

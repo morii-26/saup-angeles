@@ -86,6 +86,6 @@ String _departmentLabel(EmergencyType type) {
     case EmergencyType.fire:
       return 'Fire';
     case EmergencyType.medical:
-      return 'Medical';
+      return 'Medical & Rescue';
   }
 }

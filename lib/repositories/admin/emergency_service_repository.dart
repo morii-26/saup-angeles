@@ -11,6 +11,18 @@ class StationIdTakenException implements Exception {
   String toString() => 'Station ID "$id" is already in use.';
 }
 
+/// Thrown by [EmergencyServiceRepository.changeStationId] when the change is
+/// refused (station not from Discover Stations, still active, already in use
+/// by accounts or reports, bad format). [message] is safe to show.
+class StationIdChangeBlockedException implements Exception {
+  final String message;
+
+  const StationIdChangeBlockedException(this.message);
+
+  @override
+  String toString() => message;
+}
+
 abstract class EmergencyServiceRepository {
   Stream<List<EmergencyServiceModel>> watchAll();
 
@@ -22,4 +34,10 @@ abstract class EmergencyServiceRepository {
   Future<void> update(EmergencyServiceModel service);
 
   Future<void> setActive(String id, bool isActive);
+
+  /// Moves a Discover-added station to a new Station ID. The server checks
+  /// everything again: throws [StationIdTakenException] when [newId] is used
+  /// (case-insensitively) and [StationIdChangeBlockedException] for every
+  /// other refusal.
+  Future<void> changeStationId(String oldId, String newId);
 }

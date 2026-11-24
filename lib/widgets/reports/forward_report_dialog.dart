@@ -264,7 +264,7 @@ class _ForwardReportDialogState extends ConsumerState<ForwardReportDialog> {
           DialogSection(
             title: 'Step 1: Which departments should help?',
             description: 'Select as many as you need, for example both '
-                'Medical and Police.',
+                'Medical & Rescue and Police.',
             child: Wrap(
               spacing: 10,
               runSpacing: 10,

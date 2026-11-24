@@ -754,17 +754,28 @@ service cloud.firestore {
       return value is string && value.size() >= minLen && value.size() <= maxLen;
     }
 
+    // Written only by the Discover Stations / Station ID Cloud Functions (the
+    // Admin SDK bypasses rules). `source` is what lets the Super Admin edit a
+    // Station ID, so a browser must never be able to set it.
+    function stationServerKeys() {
+      return ['source', 'placeId', 'googlePlace', 'importBatchId',
+              'previousStationIds', 'idChangedFrom', 'idChangedBy',
+              'idChangedAt'];
+    }
+
     function stationFieldsOk() {
       let d = request.resource.data;
       return stationTextOk(d.get('name', ''), 3, 100)
         && stationTextOk(d.get('address', ''), 5, 250)
-        && stationContactOk(d.get('contactNumber', ''));
+        && stationContactOk(d.get('contactNumber', ''))
+        && !d.keys().hasAny(stationServerKeys());
     }
 
     function stationChangesOk() {
       let d = request.resource.data;
       let r = resource.data;
-      return (d.get('name', '') == r.get('name', '')
+      return !d.diff(r).affectedKeys().hasAny(stationServerKeys())
+        && (d.get('name', '') == r.get('name', '')
               || stationTextOk(d.get('name', ''), 3, 100))
         && (d.get('address', '') == r.get('address', '')
               || stationTextOk(d.get('address', ''), 5, 250))

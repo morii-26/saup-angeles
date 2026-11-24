@@ -64,7 +64,7 @@ class SuperAdminOverviewView extends ConsumerWidget {
                 iconColor: AppColors.priorityHigh,
                 value: _count(activeReports),
                 label: 'Active Reports',
-                note: 'Across Police, Fire and Medical',
+                note: 'Across Police, Fire and Medical & Rescue',
               ),
               if (access.can(AdminPrivilege.dispatcherAccounts))
               DashboardStatCard(

@@ -46,7 +46,7 @@ const ROLE_LABELS = {
 };
 
 const DEPARTMENT_LABELS = {
-  medical: "Medical",
+  medical: "Medical & Rescue",
   police: "Police",
   fire: "Fire",
 };
@@ -196,6 +196,7 @@ const placesDiscovery = require("./places_discovery");
 
 exports.discoverEmergencyStations = placesDiscovery.discoverEmergencyStations;
 exports.importDiscoveredStations = placesDiscovery.importDiscoveredStations;
+exports.changeDiscoveredStationId = placesDiscovery.changeDiscoveredStationId;
 
 exports.createResponder = onCall(
     {secrets: [SMTP_USER, SMTP_PASS]},

@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 
 import '/models/admin/emergency_service_model.dart';
 import 'emergency_service_repository.dart';
@@ -6,9 +7,13 @@ import 'emergency_service_repository.dart';
 class FirestoreEmergencyServiceRepository
     implements EmergencyServiceRepository {
   final FirebaseFirestore _firestore;
+  final FirebaseFunctions _functions;
 
-  FirestoreEmergencyServiceRepository({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
+  FirestoreEmergencyServiceRepository({
+    FirebaseFirestore? firestore,
+    FirebaseFunctions? functions,
+  })  : _firestore = firestore ?? FirebaseFirestore.instance,
+        _functions = functions ?? FirebaseFunctions.instance;
 
   CollectionReference<Map<String, dynamic>> get _col =>
       _firestore.collection('emergencyServices');
@@ -67,5 +72,50 @@ class FirestoreEmergencyServiceRepository
       'isActive': isActive,
       'updatedAt': FieldValue.serverTimestamp(),
     });
+  }
+
+  @override
+  Future<void> changeStationId(String oldId, String newId) async {
+    try {
+      await _functions
+          .httpsCallable(
+            'changeDiscoveredStationId',
+            options: HttpsCallableOptions(timeout: const Duration(seconds: 60)),
+          )
+          .call({'oldId': oldId, 'newId': newId});
+    } on FirebaseFunctionsException catch (e) {
+      switch (e.code) {
+        case 'already-exists':
+          throw StationIdTakenException(newId);
+        case 'invalid-argument':
+        case 'failed-precondition':
+        case 'not-found':
+          throw StationIdChangeBlockedException(
+            e.message ?? 'The Station ID could not be changed.',
+          );
+        case 'permission-denied':
+          throw const StationIdChangeBlockedException(
+            'You do not have permission to change Station IDs.',
+          );
+        case 'unauthenticated':
+          throw const StationIdChangeBlockedException(
+            'Your session expired. Sign in again.',
+          );
+        case 'unavailable':
+        case 'deadline-exceeded':
+          throw const StationIdChangeBlockedException(
+            'The server could not be reached. Try again.',
+          );
+        case 'unimplemented':
+          throw const StationIdChangeBlockedException(
+            'Changing a Station ID is not deployed yet. Deploy the Cloud '
+            'Functions first.',
+          );
+        default:
+          throw const StationIdChangeBlockedException(
+            'The Station ID could not be changed. Try again.',
+          );
+      }
+    }
   }
 }

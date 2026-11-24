@@ -14,6 +14,7 @@ import '/providers/modal_guard_provider.dart';
 import '/providers/responder_location_provider.dart';
 import '/state/map_state.dart';
 import '/enum/emergency_type.dart';
+import '/utils/admin/department_style.dart';
 import '/utils/angeles_city_bounds.dart';
 import '/utils/app_colors.dart';
 import '/utils/map_circles.dart';
@@ -647,7 +648,7 @@ class _MapWidgetState extends ConsumerState<MapWidget> {
           infoWindow: InfoWindow(
             title: report.referenceNumber,
             snippet:
-                '${report.emergencyType.name} • '
+                '${report.emergencyType.label} • '
                 '${report.status.name}'
                 '${report.locationAccuracy == null ? '' : ' • ${formatAccuracy(report.locationAccuracy!)}'}',
           ),

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '/enum/emergency_type.dart';
+import '/utils/admin/department_style.dart';
 import '/enum/report_status.dart';
 import '/models/dispatched_report_entry.dart';
 import '/models/responder_model.dart';
@@ -324,6 +325,5 @@ class _HistoryRow extends StatelessWidget {
         ReportStatus.accepted || ReportStatus.dispatched => DialogTone.info,
       };
 
-  static String _typeLabel(EmergencyType type) =>
-      type.name[0].toUpperCase() + type.name.substring(1);
+  static String _typeLabel(EmergencyType type) => type.label;
 }

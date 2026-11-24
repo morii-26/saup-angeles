@@ -99,6 +99,30 @@ List<DialogField> _changeFields(Map<String, dynamic> changes) {
   return fields;
 }
 
+/// Station ID changes: the old and the new Station ID, plus the station.
+List<DialogField> _stationIdChangeFields(Map<String, dynamic> metadata) {
+  String text(String key) {
+    final value = metadata[key];
+
+    return value is String ? value.trim() : '';
+  }
+
+  final oldId = text('oldId');
+  final newId = text('newId');
+  final name = text('name');
+
+  return [
+    if (oldId.isNotEmpty || newId.isNotEmpty)
+      DialogField(
+        label: 'Station ID',
+        value: '${oldId.isEmpty ? 'Unknown' : oldId}  →  '
+            '${newId.isEmpty ? 'Unknown' : newId}',
+        emphasize: true,
+      ),
+    if (name.isNotEmpty) DialogField(label: 'Station', value: name),
+  ];
+}
+
 /// Medical-info views: which role the responder had on the case, and for a
 /// sub leader whose permission (the team leader) made it possible.
 List<DialogField> _medicalViewFields(
@@ -192,6 +216,16 @@ class AuditLogDetailDialog extends ConsumerWidget {
               description: 'Value before the change, then after.',
               icon: Icons.compare_arrows,
               child: DialogFieldGrid(children: _changeFields(entry.changes)),
+            ),
+          if (entry.action == 'emergency_service.id_changed' &&
+              _stationIdChangeFields(entry.metadata).isNotEmpty)
+            DialogSection(
+              title: 'Station ID Change',
+              description: 'The Station ID before the change, then after.',
+              icon: Icons.badge_outlined,
+              child: DialogFieldGrid(
+                children: _stationIdChangeFields(entry.metadata),
+              ),
             ),
           if (entry.action == 'responder.medical_info_viewed' &&
               _medicalViewFields(entry.metadata, names).isNotEmpty)

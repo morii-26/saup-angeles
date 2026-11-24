@@ -31,10 +31,37 @@ const STATION_TYPES = Object.freeze(["medical", "police", "fire"]);
  * dialog, so these are only the suggested scheme.
  */
 const STATION_ID_PREFIX = Object.freeze({
-  fire: "BFP",
+  fire: "ACFS",
   police: "ACPO",
-  medical: "MED",
+  medical: "ACMS",
 });
+
+/**
+ * Value of `source` on every station created by Discover Stations. It marks
+ * the stations whose Station ID the Super Admin may still change. Kept as
+ * "google_places" (what existing imports already carry), so no data
+ * migration is needed. MIRROR of kDiscoveredStationSource in
+ * lib/models/admin/emergency_service_model.dart.
+ */
+const DISCOVERED_SOURCE = "google_places";
+
+/**
+ * Where a Station ID can be referenced from. A Station ID can only change
+ * while none of these documents point at it (see changeDiscoveredStationId).
+ * Each entry is [collection, field].
+ */
+const STATION_REFERENCES = Object.freeze([
+  ["dispatcher", "serviceID"],
+  ["dispatcher", "assignedAgencyID"],
+  ["responders", "serviceID"],
+  ["responders", "assignedAgencyID"],
+  ["teams", "serviceID"],
+  ["vehicles", "serviceID"],
+  ["shifts", "serviceID"],
+  ["shiftExceptions", "serviceID"],
+  ["reports", "serviceID"],
+  ["responses", "serviceID"],
+]);
 
 const STATION_ID_PATTERN = /^[A-Z]{2,10}-[0-9]{2,3}$/;
 
@@ -612,17 +639,36 @@ function buildCandidates(found, existing) {
 // ---------------------------------------------------------------------------
 
 /**
- * Next free Station ID for a department, e.g. BFP-03.
+ * @param {string} prefix A station ID prefix, e.g. ACMS.
+ * @param {string} id A Station ID.
+ * @return {number} The number in `<prefix>-##`, or 0 when the ID does not
+ *     use that prefix.
+ */
+function sequenceNumber(prefix, id) {
+  const m = new RegExp(`^${prefix}-([0-9]{2,3})$`).exec(String(id || ""));
+
+  return m ? Number(m[1]) : 0;
+}
+
+/**
+ * Next free Station ID for a department, e.g. ACMS-03.
+ *
+ * Numbers only ever go up: the next one is above BOTH the highest ID that
+ * exists now AND `floor`, the highest number ever handed out (kept in
+ * counters/stationIdSequence). The floor is what stops a deleted or renamed
+ * station's ID from being reused, which would attach old reports and
+ * responses to a different station.
  *
  * @param {string} type fire, police or medical.
  * @param {Set<string>} usedIds Upper-case IDs already in use (the caller adds
  *     each ID it allocates).
+ * @param {number} [floor] Highest number ever allocated for this prefix.
  * @return {?string} The ID, or null when 01..999 are all taken.
  */
-function allocateStationId(type, usedIds) {
+function allocateStationId(type, usedIds, floor = 0) {
   const prefix = STATION_ID_PREFIX[type];
   const pattern = new RegExp(`^${prefix}-([0-9]{2,3})$`);
-  let highest = 0;
+  let highest = Number.isFinite(floor) && floor > 0 ? Math.floor(floor) : 0;
 
   for (const id of usedIds) {
     const m = pattern.exec(id);
@@ -637,6 +683,54 @@ function allocateStationId(type, usedIds) {
   }
 
   return null;
+}
+
+/**
+ * Checks a Station ID change request (pure; the callable adds the
+ * database checks).
+ *
+ * @param {*} oldId Current Station ID.
+ * @param {*} newId Requested Station ID.
+ * @return {{ok: boolean, oldId: string, newId: string, message: string}}
+ *     The cleaned (trimmed, upper-case) IDs.
+ */
+function validateStationIdChange(oldId, newId) {
+  const clean = (v) => (typeof v === "string" ? v.trim().toUpperCase() : "");
+  const from = clean(oldId);
+  const to = clean(newId);
+  const fail = (message) => ({ok: false, oldId: from, newId: to, message});
+
+  if (from === "") return fail("Missing current Station ID.");
+  if (to === "") return fail("Station ID is required.");
+
+  if (!STATION_ID_PATTERN.test(to)) {
+    return fail("Station ID must be capital letters, a hyphen, then 2-3 " +
+      "digits (e.g. ACMS-04).");
+  }
+
+  if (to === from) return fail("That is already this station's ID.");
+
+  return {ok: true, oldId: from, newId: to, message: ""};
+}
+
+/**
+ * @param {Object<string, number>} sequence Current counters, by prefix.
+ * @param {Iterable<string>} ids Station IDs that were just used or taken.
+ * @return {Object<string, number>} A new object where every known prefix is
+ *     at least as high as the highest number in `ids`.
+ */
+function bumpSequence(sequence, ids) {
+  const next = {...sequence};
+
+  for (const id of ids) {
+    for (const prefix of Object.values(STATION_ID_PREFIX)) {
+      const n = sequenceNumber(prefix, id);
+
+      if (n > (Number(next[prefix]) || 0)) next[prefix] = n;
+    }
+  }
+
+  return next;
 }
 
 /**
@@ -789,6 +883,8 @@ module.exports = {
   STATION_TYPES,
   STATION_ID_PREFIX,
   STATION_ID_PATTERN,
+  DISCOVERED_SOURCE,
+  STATION_REFERENCES,
   MAX_IMPORT_ITEMS,
   inBounds,
   distanceMeters,
@@ -803,7 +899,10 @@ module.exports = {
   nameTokens,
   findExistingMatch,
   buildCandidates,
+  sequenceNumber,
   allocateStationId,
+  validateStationIdChange,
+  bumpSequence,
   validateImportItem,
   googlePlaceFields,
   planLinkUpdate,

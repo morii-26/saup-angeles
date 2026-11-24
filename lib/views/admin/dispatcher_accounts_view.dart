@@ -162,7 +162,7 @@ class _DispatcherAccountsViewState
           iconBg: AppColors.successBg,
           iconColor: AppColors.success,
           value: count((d) => d.department == EmergencyType.medical),
-          label: 'Medical',
+          label: 'Medical & Rescue',
         ),
       ],
     );

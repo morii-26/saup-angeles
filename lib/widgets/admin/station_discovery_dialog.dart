@@ -36,7 +36,7 @@ class StationDiscoveryDialog extends ConsumerWidget {
 
     return AppDialogShell(
       title: 'Discover Emergency Stations',
-      subtitle: 'Finds fire, police and medical facilities in Angeles City '
+      subtitle: 'Finds fire, police and medical & rescue facilities in Angeles City '
           'through Google Places. Review them, then import the ones you want.',
       icon: Icons.travel_explore_outlined,
       iconColor: AppColors.active,

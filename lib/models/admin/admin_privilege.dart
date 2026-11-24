@@ -65,7 +65,7 @@ enum AdminPrivilege {
     'all_reports',
     AdminPrivilegeGroup.moderation,
     'All Reports',
-    'See reports across Police, Fire and Medical, and export them.',
+    'See reports across Police, Fire, and Medical & Rescue, and export them.',
     SuperAdminTabs.allReports,
   ),
   globalMap(

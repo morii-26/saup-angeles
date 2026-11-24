@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '/enum/emergency_type.dart';
+import '/utils/admin/department_style.dart';
 import '/enum/fire_type.dart';
 import '/enum/report_status.dart';
 import '/enum/report_type.dart';
@@ -630,7 +631,7 @@ class ReportDetailDialog extends ConsumerWidget {
               children: [
                 DialogField(
                   label: 'Type of Emergency',
-                  value: _humanize(report.emergencyType.name),
+                  value: report.emergencyType.label,
                   emphasize: true,
                 ),
                 DialogField(
@@ -1801,7 +1802,7 @@ class _ServicesRow extends StatelessWidget {
     List<ServiceStatusSummary> all,
   ) {
     final status = entry.status;
-    final label = StringBuffer(_humanize(entry.serviceType.name));
+    final label = StringBuffer(entry.serviceType.label);
 
     if (entry.isPrimary) {
       label.write(' (main service)');

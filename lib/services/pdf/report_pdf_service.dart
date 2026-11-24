@@ -1846,7 +1846,7 @@ class ReportPdfService {
   static String _departmentLabel(EmergencyType type) {
     switch (type) {
       case EmergencyType.medical:
-        return 'Medical';
+        return 'Medical & Rescue';
       case EmergencyType.police:
         return 'Police';
       case EmergencyType.fire:

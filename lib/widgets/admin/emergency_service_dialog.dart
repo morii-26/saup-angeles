@@ -64,6 +64,45 @@ class _EmergencyServiceDialogState
 
   bool get _isEdit => widget.existing != null;
 
+  /// The Station ID being edited (edit mode only).
+  String get _currentId => widget.existing!.id;
+
+  /// New stations always type their ID. Existing ones keep it fixed (accounts
+  /// and reports point at it), except stations added with Discover Stations,
+  /// whose generated ID the Super Admin may still correct.
+  bool get _idEditable => !_isEdit || widget.existing!.isDiscovered;
+
+  Iterable<String> _otherStationIds() =>
+      (ref.read(emergencyServicesProvider).value ??
+              const <EmergencyServiceModel>[])
+          .map((s) => s.id)
+          .where((id) => !_isEdit || id.toUpperCase() != _currentId.toUpperCase());
+
+  /// Validator for the Station ID field.
+  String? _validateStationId(String? value) {
+    if (!_isEdit) return Validators.stationId(value, taken: _otherStationIds());
+
+    // Fixed for hand-made stations (the field is disabled anyway).
+    if (!_idEditable) return null;
+
+    final text = (value ?? '').trim().toUpperCase();
+
+    // Untouched: nothing to check.
+    if (text == _currentId.toUpperCase()) return null;
+
+    final problem = Validators.stationId(value, taken: _otherStationIds());
+
+    if (problem != null) return problem;
+
+    // The server refuses the change while the station is active, so say it
+    // here first. (The form saves the switch before it changes the ID.)
+    if (_isActive) {
+      return 'Turn off "Station Is Active" before changing the Station ID';
+    }
+
+    return null;
+  }
+
   static const _decimalKeyboard =
       TextInputType.numberWithOptions(decimal: true, signed: true);
 
@@ -173,11 +212,15 @@ class _EmergencyServiceDialogState
     // they hold a valid point, even if the typing pause has not fired yet.
     final point = parseLatLng(_lat.text, _lng.text)!;
 
+    // Station IDs are upper-case by convention (ACPO-04).
+    final typedId = _stationId.text.trim().toUpperCase();
+    final idChanged =
+        _isEdit && _idEditable && typedId != _currentId.toUpperCase();
+
     final service = EmergencyServiceModel(
-      // Station IDs are upper-case by convention (ACPO-04).
-      id: _isEdit
-          ? widget.existing!.id
-          : _stationId.text.trim().toUpperCase(),
+      // An edit always saves its fields under the CURRENT ID; the ID change
+      // (if any) is applied afterwards by the view model.
+      id: _isEdit ? _currentId : typedId,
       name: Validators.clean(_name.text),
       type: _type!,
       address: Validators.clean(_address.text),
@@ -188,7 +231,11 @@ class _EmergencyServiceDialogState
 
     final id = await ref
         .read(emergencyServiceProvider.notifier)
-        .save(service, isNew: !_isEdit);
+        .save(
+          service,
+          isNew: !_isEdit,
+          newStationId: idChanged ? typedId : null,
+        );
 
     if (!mounted || id == null) return;
 
@@ -292,30 +339,30 @@ class _EmergencyServiceDialogState
               const SizedBox(height: 14),
             ],
             // The Firestore document ID. Free text so each agency can keep
-            // its own scheme (ACPO-04, BFP-01, ACDRRMO-02...). Fixed once
-            // created: dispatcher accounts point at it.
+            // its own scheme (ACPO-04, ACFS-01, ACDRRMO-02...). Fixed once
+            // created, because dispatcher accounts point at it, EXCEPT for
+            // stations added with Discover Stations (see _idEditable).
             TextFormField(
               controller: _stationId,
-              enabled: !saving && !_isEdit,
+              enabled: !saving && _idEditable,
               inputFormatters: AppInputFormatters.stationId(),
               textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(
                 labelText: 'Station ID',
-                hintText: 'e.g. ACPO-04, BFP-01, ACDRRMO-02',
+                hintText: 'e.g. ACPO-04, ACFS-01, ACMS-02',
                 border: const OutlineInputBorder(),
-                helperText: _isEdit
-                    ? 'This cannot be changed after the station is created'
-                    : 'Capital letters, a hyphen, then 2-3 digits. It cannot '
-                        'be changed later.',
+                helperMaxLines: 3,
+                helperText: !_isEdit
+                    ? 'Capital letters, a hyphen, then 2-3 digits. It cannot '
+                        'be changed later.'
+                    : _idEditable
+                        ? 'Added with Discover Stations, so you can still '
+                            'change it. Only while the station is inactive and '
+                            'no dispatcher account, responder, team or report '
+                            'uses it yet.'
+                        : 'This cannot be changed after the station is created',
               ),
-              validator: _isEdit
-                  ? null
-                  : (v) => Validators.stationId(
-                        v,
-                        taken: (ref.read(emergencyServicesProvider).value ??
-                                const <EmergencyServiceModel>[])
-                            .map((s) => s.id),
-                      ),
+              validator: _validateStationId,
             ),
             const SizedBox(height: 14),
             TextFormField(
@@ -429,7 +476,14 @@ class _EmergencyServiceDialogState
               title: const Text('Station Is Active', style: TextStyle(fontWeight: FontWeight.w600)),
               subtitle: const Text('Stations that are not active cannot be chosen for new reports.'),
               value: _isActive,
-              onChanged: saving ? null : (v) => setState(() => _isActive = v),
+              onChanged: saving
+                  ? null
+                  : (v) {
+                      setState(() => _isActive = v);
+
+                      // The Station ID rule depends on this switch.
+                      if (_submitAttempted) _formKey.currentState?.validate();
+                    },
             ),
           ],
         ),

@@ -11,6 +11,7 @@ import 'audit_constants.dart';
 ///    callable), reportDispatch, reportPriorityUpdated, reportFireTypeUpdated,
 ///    responseCreated, responseStatusChanged, responseAssignmentChanged,
 ///    responderCreated, userVerified, emergencyServiceCreated,
+///    emergencyServiceIdChanged,
 ///    reportPrankFlagged, reportPrankUnflagged, userDeactivated,
 ///    userReactivated, responseDelegationChanged (the team leader flips a
 ///    sub leader switch), responderMedicalInfoViewed, subAdminCreated,
@@ -205,6 +206,14 @@ enum AuditAction {
     'emergency_service.created',
     AuditCategory.emergencyService,
     'Emergency service created',
+  ),
+
+  // A Discover-added station got a new Station ID (changeDiscoveredStationId).
+  // metadata: actorName, oldId, newId, name, serviceType.
+  emergencyServiceIdChanged(
+    'emergency_service.id_changed',
+    AuditCategory.emergencyService,
+    'Station ID changed',
   ),
 
   dispatcherDeleted(

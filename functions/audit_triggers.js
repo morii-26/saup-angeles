@@ -187,6 +187,11 @@ exports.auditEmergencyServiceCreated = onDocumentCreatedWithAuthContext(
       if (!event.data) return;
 
       const data = event.data.data() || {};
+
+      // A Station ID change (changeDiscoveredStationId) re-creates the
+      // document under its new ID. That is not a new station.
+      if (data.idChangedFrom) return;
+
       const actor = await resolveEventActor(event, data.createdBy);
 
       await writeAudit(event, {
